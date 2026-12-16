@@ -127,266 +127,169 @@ function parseKeyList(rawKey = '') {
     .filter(Boolean);
 }
 
-function parseRetryAfterSec(errBody, retryHeader) {
-  if (retryHeader && Number.isFinite(Number(retryHeader)) && Number(retryHeader) > 0) {
-    return Math.ceil(Number(retryHeader));
-  }
-  const m = (errBody || '').match(/try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*([\d.]+)s/i);
-  if (!m) return 15;
-  const h = Number(m[1] || 0);
-  const min = Number(m[2] || 0);
-  const s = Number(m[3] || 0);
-  return Math.max(4, Math.ceil(h * 3600 + min * 60 + s));
+function mapAssemblySpeaker(label) {
+  if (!label || label === 'A') return 'host-left';
+  if (label === 'B') return 'guest-right';
+  const code = String(label).charCodeAt(0) || 65;
+  return code % 2 === 1 ? 'host-left' : 'guest-right';
 }
 
-function extractGroqErrorMessage(errBody) {
-  try {
-    const parsed = JSON.parse(errBody);
-    if (typeof parsed?.error === 'string') {
-      try {
-        const inner = JSON.parse(parsed.error);
-        if (inner?.error?.message) return String(inner.error.message);
-      } catch {}
-      return parsed.error;
+function buildSegmentsFromAssemblyResult(data, offsetSec = 0) {
+  const segments = [];
+  const utterances = Array.isArray(data?.utterances) && data.utterances.length > 0
+    ? data.utterances
+    : [{
+        speaker: 'A',
+        words: Array.isArray(data?.words) ? data.words : [],
+        text: data?.text || '',
+        start: 0,
+        end: (data?.audio_duration || 30) * 1000,
+      }];
+
+  for (const utt of utterances) {
+    const spk = mapAssemblySpeaker(utt.speaker);
+    const rawWords = Array.isArray(utt.words) ? utt.words : [];
+    if (rawWords.length === 0) {
+      const txt = (utt.text || '').trim();
+      if (!txt) continue;
+      const s = offsetSec + (Number(utt.start) || 0) / 1000;
+      const e = Math.max(s + 0.5, offsetSec + (Number(utt.end) || 0) / 1000);
+      segments.push({ start: s, end: e, speaker: spk, text: txt, words: interpolateWords(txt, s, e) });
+      continue;
     }
-    if (parsed?.error?.message) return String(parsed.error.message);
-  } catch {}
-  return String(errBody || '').replace(/\s+/g, ' ').slice(0, 220);
-}
 
-export async function transcribeChunksWithGroq({
-  chunks,
-  groqKey,
-  useVercelApi,
-  captionLanguage = 'roman',
-  existingResults = null,
-  onChunkDone = null,
-  onProgress,
-}) {
-  const results = Array.isArray(existingResults) && existingResults.length === chunks.length
-    ? existingResults.slice()
-    : new Array(chunks.length);
-  let completed = results.filter(Boolean).length;
-  const groqKeys = parseKeyList(groqKey);
-  let activeKeyIdx = 0;
-  // Sequential processing for >2 chunks prevents burst collisions on Groq's free audio-per-minute quota
-  const CONCURRENCY = chunks.length > 2 ? 1 : chunks.length;
-  let nextIdx = 0;
-
-  let whisperPrompt =
-    'Yeh podcast ek casual baat-cheet hai jisme hum business, mindset, aur real life ke baare mein baat karte hain. Sabhi baatein Roman Hindi, Urdu aur English mein hain, jaise bhai, yaar, matlab, kyunki, sabse bada secret.';
-  let whisperLang = 'auto';
-
-  if (captionLanguage === 'english') {
-    whisperPrompt = "Welcome to the podcast. Today we're discussing practical business, mindset, and storytelling.";
-    whisperLang = 'en';
-  } else if (captionLanguage === 'hindi') {
-    whisperPrompt = 'नमस्ते दोस्तों, आज के पॉडकास्ट में हम बिजनेस, माइंडसेट और जीवन के बारे में बात करेंगे।';
-    whisperLang = 'hi';
-  }
-
-  const sendChunk = async (chunk, i, modelName, keyToUse) => {
-    const form = new FormData();
-    form.append('file', chunk.blob, chunk.filename || `chunk_${i}.wav`);
-    form.append('model', modelName);
-    form.append('response_format', 'verbose_json');
-    form.append('temperature', '0');
-    form.append('prompt', whisperPrompt);
-    if (whisperLang !== 'auto') form.append('language', whisperLang);
-    form.append('timestamp_granularities[]', 'word');
-    form.append('timestamp_granularities[]', 'segment');
-
-    if (useVercelApi) {
-      if (keyToUse) form.append('apiKey', keyToUse);
-      return fetch('/api/transcribe', { method: 'POST', body: form });
-    }
-    return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${keyToUse}` },
-      body: form,
-    });
-  };
-
-  async function worker() {
-    while (nextIdx < chunks.length) {
-      const i = nextIdx++;
-      if (results[i]) continue;
-      const chunk = chunks[i];
-      let res = null;
-      let lastRateLimitMsg = '';
-      const modelOrder = ['whisper-large-v3-turbo', 'whisper-large-v3'];
-      const maxAttempts = Math.max(6, groqKeys.length * 2 + 2);
-
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const modelName = modelOrder[attempt % modelOrder.length];
-        const keyToUse = groqKeys.length ? groqKeys[activeKeyIdx % groqKeys.length] : '';
-        res = await sendChunk(chunk, i, modelName, keyToUse);
-
-        if (res.ok) break;
-
-        if (res.status === 429) {
-          const errBody = await res.text();
-          lastRateLimitMsg = extractGroqErrorMessage(errBody);
-          const retryHeader = Number(res.headers.get('retry-after')) || 0;
-          const waitSec = parseRetryAfterSec(errBody, retryHeader);
-
-          // If multiple Groq keys are provided, rotate to the next key immediately with zero wait!
-          if (groqKeys.length > 1 && attempt + 1 < maxAttempts) {
-            activeKeyIdx = (activeKeyIdx + 1) % groqKeys.length;
-            onProgress(
-              Math.round((completed / chunks.length) * 100),
-              `Key #${((activeKeyIdx + groqKeys.length - 1) % groqKeys.length) + 1} hit limit — rotating immediately to Key #${activeKeyIdx + 1} on chunk ${i + 1}/${chunks.length}...`
-            );
-            await new Promise((r) => setTimeout(r, 400));
-            continue;
-          }
-
-          // If this Whisper model hit an hourly/daily cooldown (>90s), try switching immediately or fail cleanly
-          if (waitSec > 90) {
-            if (attempt >= modelOrder.length - 1) {
-              throw new Error(
-                `Groq audio limit on chunk ${i + 1}/${chunks.length} (${completed}/${chunks.length} saved): ${lastRateLimitMsg}`
-              );
-            }
-            const nextModel = modelOrder[(attempt + 1) % modelOrder.length];
-            onProgress(
-              Math.round((completed / chunks.length) * 100),
-              `Groq cooldown (~${Math.ceil(waitSec / 60)}m) on ${modelName} — switching immediately to ${nextModel}...`
-            );
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
-
-          const sleepSec = Math.min(75, Math.max(4, waitSec + 1));
-          const nextModel = modelOrder[(attempt + 1) % modelOrder.length];
-          onProgress(
-            Math.round((completed / chunks.length) * 100),
-            `Groq rate limit on chunk ${i + 1}/${chunks.length} (${completed} saved) — waiting ${sleepSec}s & switching to ${nextModel}...`
-          );
-          await new Promise((r) => setTimeout(r, sleepSec * 1000));
-          continue;
-        }
-
-        // Non-429 error: fail cleanly
-        const errText = await res.text();
-        throw new Error(`Transcription failed on chunk ${i + 1}: ${extractGroqErrorMessage(errText)}`);
-      }
-
-      if (!res || !res.ok) {
-        throw new Error(
-          `Rate limit persisted on chunk ${i + 1}/${chunks.length} (${completed}/${chunks.length} saved). ${lastRateLimitMsg || 'Wait 60s or switch Groq key in Settings, then click Retry.'}`
-        );
-      }
-
-      results[i] = { data: await res.json(), offset: chunk.startSec || 0, endFallback: chunk.endSec };
-      if (onChunkDone) onChunkDone(i, results[i]);
-      completed++;
-      onProgress(
-        Math.round((completed / chunks.length) * 100),
-        `Transcribed chunk ${completed}/${chunks.length} (${formatTimecode(chunk.endSec)})`
-      );
-
-      // Gentle 1.8s pacing between chunks to stay safely under Groq RPM & rolling audio limits
-      if (completed < chunks.length) {
-        await new Promise((r) => setTimeout(r, 1800));
-      }
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, () => worker()));
-
-  const allSegments = [];
-  for (const item of results) {
-    if (!item) continue;
-    const { data, offset, endFallback } = item;
-    if (Array.isArray(data.segments) && data.segments.length > 0) {
-      const words = Array.isArray(data.words) ? data.words : [];
-      for (const seg of data.segments) {
-        const sStart = (seg.start || 0) + offset;
-        const sEnd = (seg.end || seg.start + 2) + offset;
-        const segWords = words
-          .filter((w) => w.start + offset >= sStart - 0.15 && w.end + offset <= sEnd + 0.15)
-          .map((w) => ({ word: (w.word || '').trim(), start: w.start + offset, end: w.end + offset }))
-          .filter((w) => w.word);
-
-        allSegments.push({
-          start: sStart,
-          end: sEnd,
-          text: (seg.text || '').trim(),
-          words: segWords.length ? segWords : interpolateWords(seg.text || '', sStart, sEnd),
+    let bucket = [];
+    const flushBucket = () => {
+      if (!bucket.length) return;
+      const words = bucket.map((w) => ({
+        word: (w.text || '').trim(),
+        start: offsetSec + (Number(w.start) || 0) / 1000,
+        end: Math.max(offsetSec + (Number(w.start) || 0) / 1000 + 0.08, offsetSec + (Number(w.end) || 0) / 1000),
+      })).filter((w) => w.word);
+      if (words.length) {
+        segments.push({
+          start: words[0].start,
+          end: words[words.length - 1].end,
+          speaker: spk,
+          text: words.map((w) => w.word).join(' '),
+          words,
         });
       }
-    } else if (data.text) {
-      allSegments.push({
-        start: offset,
-        end: endFallback || offset + 30,
-        text: data.text.trim(),
-        words: interpolateWords(data.text.trim(), offset, endFallback || offset + 30),
-      });
-    }
-  }
+      bucket = [];
+    };
 
-  return allSegments;
+    for (const w of rawWords) {
+      bucket.push(w);
+      const t = (w.text || '').trim();
+      const spanSec = ((Number(w.end) || 0) - (Number(bucket[0].start) || 0)) / 1000;
+      if (/[.?!।]$/.test(t) || bucket.length >= 9 || spanSec >= 3.8) {
+        flushBucket();
+      }
+    }
+    flushBucket();
+  }
+  return segments;
 }
 
 /**
- * Fast 1-shot Deepgram Nova-2 transcription + native Host/Guest speaker diarization.
+ * AssemblyAI Universal-2 Transcription + Exact Word Timestamps + Host/Guest Diarization
+ * - Direct browser key: uploads compact MP3 in 1 single shot (zero 4.5MB Vercel limit, full-episode speaker IDs).
+ * - Vercel Env proxy: submits 22-min <4MB MP3 chunks in parallel & polls /api/transcribe?id=...
  */
-export async function transcribeWithDeepgram({
+export async function transcribeWithAssemblyAI({
   chunks,
-  deepgramKey,
+  assemblyaiKey,
+  useVercelApi,
   captionLanguage = 'roman',
+  shouldCancel = () => false,
   onProgress = () => {},
 }) {
-  const blob = chunks?.[0]?.blob;
-  if (!blob) throw new Error('No audio track extracted for Deepgram.');
-  onProgress(30, 'Uploading compact audio to Deepgram Nova-2 (1-shot + speaker diarization)...');
-
-  const langParam = captionLanguage === 'hindi' ? 'language=hi' : captionLanguage === 'english' ? 'language=en' : 'detect_language=true';
-  const url = `https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&utterances=true&diarize=true&${langParam}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${deepgramKey.trim()}`,
-      'Content-Type': blob.type || 'audio/mpeg',
-    },
-    body: blob,
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Deepgram error (${res.status}): ${errText.slice(0, 180)}`);
+  const key = parseKeyList(assemblyaiKey)[0] || '';
+  if (!key && !useVercelApi) {
+    throw new Error('AssemblyAI API key is required. Add it in Settings or Vercel Env (ASSEMBLYAI_API_KEY).');
   }
 
-  onProgress(90, 'Parsing diarized Host & Guest word timestamps...');
-  const payload = await res.json();
-  const utterances = payload?.results?.utterances || [];
-  if (utterances.length > 0) {
-    return utterances.map((u) => ({
-      start: Number(u.start) || 0,
-      end: Number(u.end) || 0,
-      speaker: u.speaker === 0 ? 'host-left' : 'guest-right',
-      text: (u.transcript || '').trim(),
-      words: (u.words || []).map((w) => ({
-        word: (w.punctuated_word || w.word || '').trim(),
-        start: Number(w.start) || 0,
-        end: Number(w.end) || 0,
-      })).filter((w) => w.word),
-    }));
+  const langCode = captionLanguage === 'english' ? 'en' : captionLanguage === 'hindi' ? 'hi' : 'auto';
+  const jobs = new Array(chunks.length);
+
+  if (key) {
+    // Direct browser 1-shot upload to AssemblyAI CDN (CORS enabled, supports up to 5GB)
+    for (let i = 0; i < chunks.length; i++) {
+      if (shouldCancel()) throw new Error('Cancelled by user.');
+      const chunk = chunks[i];
+      onProgress(
+        Math.round((i / chunks.length) * 30) + 5,
+        `Uploading compact audio to AssemblyAI (${(chunk.blob.size / (1024 * 1024)).toFixed(1)} MB)...`
+      );
+      const upRes = await fetch('https://api.assemblyai.com/v2/upload', {
+        method: 'POST',
+        headers: { Authorization: key, 'Content-Type': 'application/octet-stream' },
+        body: chunk.blob,
+      });
+      if (!upRes.ok) throw new Error(`AssemblyAI upload failed (${upRes.status}): ${(await upRes.text()).slice(0, 180)}`);
+      const { upload_url } = await upRes.json();
+
+      const body = {
+        audio_url: upload_url,
+        speech_models: ['universal-2'],
+        speaker_labels: true,
+        ...(langCode !== 'auto' ? { language_code: langCode } : { language_detection: true }),
+      };
+      const trRes = await fetch('https://api.assemblyai.com/v2/transcript', {
+        method: 'POST',
+        headers: { Authorization: key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const trData = await trRes.json();
+      if (!trRes.ok || !trData.id) throw new Error(`AssemblyAI submit error: ${trData.error || trRes.status}`);
+      jobs[i] = { id: trData.id, offset: chunk.startSec || 0, data: null };
+    }
+  } else {
+    // Vercel Env proxy: parallel submit of <4MB chunks
+    await Promise.all(
+      chunks.map(async (chunk, i) => {
+        const form = new FormData();
+        form.append('file', chunk.blob, chunk.filename || `chunk_${i}.mp3`);
+        form.append('language', langCode);
+        const res = await fetch('/api/transcribe', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok || !data.id) throw new Error(`AssemblyAI proxy submit failed: ${data.error || res.status}`);
+        jobs[i] = { id: data.id, offset: chunk.startSec || 0, data: null };
+      })
+    );
   }
 
-  const alt = payload?.results?.channels?.[0]?.alternatives?.[0];
-  if (!alt?.transcript) throw new Error('Deepgram returned empty transcript.');
-  return [{
-    start: 0,
-    end: chunks[0].endSec || 60,
-    text: alt.transcript.trim(),
-    words: (alt.words || []).map((w) => ({
-      word: (w.punctuated_word || w.word || '').trim(),
-      start: Number(w.start) || 0,
-      end: Number(w.end) || 0,
-    })).filter((w) => w.word),
-  }];
+  onProgress(40, `AssemblyAI transcribing & diarizing Host vs Guest (${jobs.length} job${jobs.length > 1 ? 's' : ''})...`);
+  let pollRound = 0;
+  while (jobs.some((j) => !j.data)) {
+    if (shouldCancel()) throw new Error('Cancelled by user.');
+    pollRound++;
+    await Promise.all(
+      jobs.map(async (job) => {
+        if (job.data) return;
+        const pollRes = key
+          ? await fetch(`https://api.assemblyai.com/v2/transcript/${job.id}`, { headers: { Authorization: key } })
+          : await fetch(`/api/transcribe?id=${encodeURIComponent(job.id)}`);
+        const d = await pollRes.json();
+        if (d.status === 'completed') job.data = d;
+        else if (d.status === 'error') throw new Error(`AssemblyAI transcription error: ${d.error || 'unknown error'}`);
+      })
+    );
+    const done = jobs.filter((j) => Boolean(j.data)).length;
+    onProgress(
+      Math.min(95, 40 + Math.round((done / jobs.length) * 55) + Math.min(20, pollRound * 2)),
+      `AssemblyAI processing... (${done}/${jobs.length} completed)`
+    );
+    if (jobs.some((j) => !j.data)) await new Promise((r) => setTimeout(r, 2500));
+  }
+
+  const allSegments = [];
+  for (const job of jobs) {
+    allSegments.push(...buildSegmentsFromAssemblyResult(job.data, job.offset));
+  }
+  if (!allSegments.length) throw new Error('AssemblyAI returned an empty transcript (no clear speech found).');
+  onProgress(100, `AssemblyAI ready: ${allSegments.length} diarized segments!`);
+  return allSegments;
 }
 
 export function buildCompactTranscript(segments, maxChars = 115000) {
