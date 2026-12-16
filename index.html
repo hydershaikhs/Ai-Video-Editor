@@ -209,11 +209,25 @@
             </div>
             <div class="flex items-center gap-2">
               <button id="wizBackToClipsBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200">← Back to Clips</button>
-              <button id="wizFinishGenerateBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Approve Storyboard &amp; Open Studio →</button>
+              <button id="wizFinishGenerateBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Approve &amp; Auto-Render Reels →</button>
             </div>
           </div>
           <div id="wizStyleCards" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"></div>
           <div id="wizStoryboardCards" class="space-y-4"></div>
+        </div>
+
+        <div id="wizPanel5" class="hidden surface-card rounded-xl p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-semibold text-white">Step 5 — Autonomous Production &amp; Rendered MP4 Quality Control</h3>
+              <p id="wizRenderLog" class="text-xs text-sky-300 font-mono">Starting autonomous render &amp; frame-by-frame inspection...</p>
+            </div>
+            <button id="wizViewFinalReelsBtn" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">View &amp; Download Final Reels →</button>
+          </div>
+          <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+            <div id="wizRenderFill" class="h-full bg-blue-500 transition-all duration-200" style="width: 0%"></div>
+          </div>
+          <div id="wizRenderResultsList" class="space-y-2 text-xs"></div>
         </div>
       </section>
 
@@ -221,8 +235,8 @@
       <section id="view-clips" class="view-page hidden max-w-6xl mx-auto space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="text-lg font-semibold text-white">Clip Review</h2>
-            <p class="text-xs text-zinc-400">Inspect all 5 generated reels, regenerate an individual clip, open in Editor, or export as MP4 / ZIP.</p>
+            <h2 class="text-lg font-semibold text-white">Final Reels &amp; Autonomous QC Review</h2>
+            <p class="text-xs text-zinc-400">Watch rendered 9:16 reels with verified speaker centering, download MP4/ZIP, or use Advanced Editor for manual fixes.</p>
           </div>
           <div class="flex items-center gap-2">
             <button id="clipsDownloadZipBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Download Selected (ZIP)</button>
@@ -231,8 +245,15 @@
         <div id="clipReviewGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
       </section>
 
-      <!-- 4. VIDEO EDITOR WORKSPACE -->
+      <!-- 4. VIDEO EDITOR WORKSPACE (AUTONOMOUS DEFAULT + OPTIONAL ADVANCED CONTROLS) -->
       <section id="view-editor" class="view-page hidden space-y-4">
+        <div class="surface-card rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-blue-600/20 text-sky-300 font-semibold">Autonomous Director Active</span>
+            <span class="text-zinc-400">Framing, subtitles, graphics, B-roll &amp; sound are handled automatically. Enable Advanced Mode only if you want manual adjustments.</span>
+          </div>
+          <button id="edToggleAdvancedBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold">Show Advanced Controls</button>
+        </div>
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <!-- LEFT PANEL -->
           <div class="lg:col-span-4 surface-card rounded-xl p-3.5 flex flex-col gap-3 max-h-[600px]">
@@ -345,7 +366,7 @@
           </div>
 
           <!-- RIGHT PANEL: Properties (Framing, Typography, Color, Export) -->
-          <div class="lg:col-span-4 surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3 max-h-[600px] overflow-y-auto text-xs">
+          <div id="edAdvancedPropsPanel" class="lg:col-span-4 surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3 max-h-[600px] overflow-y-auto text-xs hidden">
             <div class="space-y-3">
               <h3 class="font-semibold text-white border-b border-white/10 pb-2">Clip Properties</h3>
 
