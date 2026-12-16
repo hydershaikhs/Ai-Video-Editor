@@ -120,17 +120,48 @@ Return STRICT JSON ONLY:
 }`;
 }
 
+function parseRetryAfterSec(errBody, retryHeader) {
+  if (retryHeader && Number.isFinite(Number(retryHeader)) && Number(retryHeader) > 0) {
+    return Math.ceil(Number(retryHeader));
+  }
+  const m = (errBody || '').match(/try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*([\d.]+)s/i);
+  if (!m) return 15;
+  const h = Number(m[1] || 0);
+  const min = Number(m[2] || 0);
+  const s = Number(m[3] || 0);
+  return Math.max(4, Math.ceil(h * 3600 + min * 60 + s));
+}
+
+function extractGroqErrorMessage(errBody) {
+  try {
+    const parsed = JSON.parse(errBody);
+    if (typeof parsed?.error === 'string') {
+      try {
+        const inner = JSON.parse(parsed.error);
+        if (inner?.error?.message) return String(inner.error.message);
+      } catch {}
+      return parsed.error;
+    }
+    if (parsed?.error?.message) return String(parsed.error.message);
+  } catch {}
+  return String(errBody || '').replace(/\s+/g, ' ').slice(0, 220);
+}
+
 export async function transcribeChunksWithGroq({
   chunks,
   groqKey,
   useVercelApi,
   captionLanguage = 'roman',
+  existingResults = null,
+  onChunkDone = null,
   onProgress,
 }) {
-  const results = new Array(chunks.length);
-  let completed = 0;
-  // Keep concurrency gentle (1-2) to respect Groq free-tier RPM/audio-per-minute limits
-  const CONCURRENCY = chunks.length > 10 ? 1 : 2;
+  const results = Array.isArray(existingResults) && existingResults.length === chunks.length
+    ? existingResults.slice()
+    : new Array(chunks.length);
+  let completed = results.filter(Boolean).length;
+  // Sequential processing for >2 chunks prevents burst collisions on Groq's free audio-per-minute quota
+  const CONCURRENCY = chunks.length > 2 ? 1 : chunks.length;
   let nextIdx = 0;
 
   let whisperPrompt =
@@ -170,9 +201,11 @@ export async function transcribeChunksWithGroq({
   async function worker() {
     while (nextIdx < chunks.length) {
       const i = nextIdx++;
+      if (results[i]) continue;
       const chunk = chunks[i];
       let res = null;
-      let modelOrder = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+      let lastRateLimitMsg = '';
+      const modelOrder = ['whisper-large-v3-turbo', 'whisper-large-v3'];
 
       for (let attempt = 0; attempt < 6; attempt++) {
         const modelName = modelOrder[attempt % modelOrder.length];
@@ -182,36 +215,58 @@ export async function transcribeChunksWithGroq({
 
         if (res.status === 429) {
           const errBody = await res.text();
+          lastRateLimitMsg = extractGroqErrorMessage(errBody);
           const retryHeader = Number(res.headers.get('retry-after')) || 0;
-          const matchSec = errBody.match(/try again in\s*([\d.]+)s/i);
-          const waitSec = Math.min(65, Math.max(4, Math.ceil(retryHeader || (matchSec ? Number(matchSec[1]) : 12))));
+          const waitSec = parseRetryAfterSec(errBody, retryHeader);
+
+          // If this Whisper model hit an hourly/daily cooldown (>90s), try switching immediately or fail cleanly
+          if (waitSec > 90) {
+            if (attempt >= modelOrder.length - 1) {
+              throw new Error(
+                `Groq audio limit on chunk ${i + 1}/${chunks.length} (${completed}/${chunks.length} saved): ${lastRateLimitMsg}`
+              );
+            }
+            const nextModel = modelOrder[(attempt + 1) % modelOrder.length];
+            onProgress(
+              Math.round((completed / chunks.length) * 100),
+              `Groq cooldown (~${Math.ceil(waitSec / 60)}m) on ${modelName} — switching immediately to ${nextModel}...`
+            );
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+
+          const sleepSec = Math.min(75, Math.max(4, waitSec + 1));
+          const nextModel = modelOrder[(attempt + 1) % modelOrder.length];
           onProgress(
             Math.round((completed / chunks.length) * 100),
-            `Groq rate limit on chunk ${i + 1}/${chunks.length} — waiting ${waitSec}s & switching Whisper queue...`
+            `Groq rate limit on chunk ${i + 1}/${chunks.length} (${completed} saved) — waiting ${sleepSec}s & switching to ${nextModel}...`
           );
-          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          await new Promise((r) => setTimeout(r, sleepSec * 1000));
           continue;
         }
 
         // Non-429 error: fail cleanly
         const errText = await res.text();
-        throw new Error(`Transcription failed on chunk ${i + 1}: ${errText.slice(0, 180)}`);
+        throw new Error(`Transcription failed on chunk ${i + 1}: ${extractGroqErrorMessage(errText)}`);
       }
 
       if (!res || !res.ok) {
-        throw new Error(`Rate limit persisted on chunk ${i + 1} after retries. Please wait 60s and click Retry.`);
+        throw new Error(
+          `Rate limit persisted on chunk ${i + 1}/${chunks.length} (${completed}/${chunks.length} saved). ${lastRateLimitMsg || 'Wait 60s or switch Groq key in Settings, then click Retry.'}`
+        );
       }
 
       results[i] = { data: await res.json(), offset: chunk.startSec || 0, endFallback: chunk.endSec };
+      if (onChunkDone) onChunkDone(i, results[i]);
       completed++;
       onProgress(
         Math.round((completed / chunks.length) * 100),
         `Transcribed chunk ${completed}/${chunks.length} (${formatTimecode(chunk.endSec)})`
       );
 
-      // Gentle 1.2s pacing between chunks when > 8 chunks to stay under 20 RPM smoothly
-      if (chunks.length > 8 && completed < chunks.length) {
-        await new Promise((r) => setTimeout(r, 1200));
+      // Gentle 1.8s pacing between chunks to stay safely under Groq RPM & rolling audio limits
+      if (completed < chunks.length) {
+        await new Promise((r) => setTimeout(r, 1800));
       }
     }
   }
