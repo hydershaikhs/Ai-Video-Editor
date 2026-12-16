@@ -27,6 +27,7 @@ const state = {
   isAudioOnly: true,
   pendingWizardFile: null,
   pendingWizardSegments: null,
+  pendingChunkCache: null,
   cancelRequested: false,
   creativePrefs: loadCreativePreferences(),
   serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false, hasPexels: false, hasRenderWorker: false },
@@ -255,6 +256,7 @@ async function handlePickedPodcastFile(file) {
     state.isAudioOnly = info.isAudio;
     state.pendingWizardFile = { file, info };
     state.pendingWizardSegments = null;
+    state.pendingChunkCache = null;
 
     document.getElementById('wizTitleInput').value = file.name.replace(/\.[^.]+$/, '');
     document.getElementById('wizSelectedFileLabel').textContent = `${file.name} (${formatTimecode(info.duration)} • ${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
@@ -269,6 +271,7 @@ async function handlePickedPodcastFile(file) {
 function resetWizard() {
   state.pendingWizardFile = null;
   state.pendingWizardSegments = null;
+  state.pendingChunkCache = null;
   document.getElementById('wizTitleInput').value = '';
   document.getElementById('wizSelectedFileLabel').textContent = 'No file selected';
   document.getElementById('wizStartAnalyzeBtn').disabled = true;
@@ -320,14 +323,25 @@ async function runWizardAnalysis() {
         throw new Error('Groq API key not configured. Add GROQ_API_KEY in Vercel Env (then Redeploy) or paste it in Settings.');
       }
 
-      updateWiz(10, 'Extracting speech chunks locally...');
       const useProxy = useServerGroq && !state.config.groqKey;
-      const chunks = await extractAudioChunks(
-        state.pendingWizardFile.file,
-        durationSec,
-        (p, m) => updateWiz(Math.round(p * 0.35), m),
-        { useVercelProxy: useProxy }
-      );
+      const file = state.pendingWizardFile.file;
+      const fileSig = `${file.name}|${file.size}|${useProxy ? 'proxy' : 'direct'}`;
+      let chunks;
+
+      if (state.pendingChunkCache?.fileSig === fileSig && state.pendingChunkCache.chunks?.length) {
+        chunks = state.pendingChunkCache.chunks;
+        const doneCount = state.pendingChunkCache.results.filter(Boolean).length;
+        updateWiz(35, `Resuming from saved cache (${doneCount}/${chunks.length} chunks already transcribed)...`);
+      } else {
+        updateWiz(10, 'Extracting speech chunks locally...');
+        chunks = await extractAudioChunks(
+          file,
+          durationSec,
+          (p, m) => updateWiz(Math.round(p * 0.35), m),
+          { useVercelProxy: useProxy }
+        );
+        state.pendingChunkCache = { fileSig, chunks, results: new Array(chunks.length) };
+      }
       if (state.cancelRequested) return;
 
       segments = await transcribeChunksWithGroq({
@@ -335,6 +349,10 @@ async function runWizardAnalysis() {
         groqKey: state.config.groqKey,
         useVercelApi: useProxy,
         captionLanguage: lang,
+        existingResults: state.pendingChunkCache.results,
+        onChunkDone: (idx, item) => {
+          if (state.pendingChunkCache) state.pendingChunkCache.results[idx] = item;
+        },
         onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
       });
     }
