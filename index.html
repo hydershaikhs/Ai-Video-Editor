@@ -484,15 +484,15 @@
           <div class="surface-card rounded-xl p-4 space-y-3">
             <h3 class="font-semibold text-white">API Keys &amp; Cloud Services</h3>
             <div>
-              <label class="text-zinc-400 block mb-1">AI Provider</label>
+              <label class="text-zinc-400 block mb-1">AI Creative Director Provider</label>
               <select id="setProvider" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white">
-                <option value="groq">Groq (Whisper + openai/gpt-oss-120b)</option>
+                <option value="groq">Groq AI Director (openai/gpt-oss-120b)</option>
                 <option value="gemini">Google Gemini 2.5 Flash</option>
                 <option value="claude">Anthropic Claude 3.7 Sonnet</option>
               </select>
             </div>
-            <div><label class="text-zinc-400 block mb-1">Groq API Key(s) (Comma-separated for instant auto-rotation)</label><input id="setGroqKey" type="password" placeholder="gsk_key1, gsk_key2..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
-            <div><label class="text-zinc-400 block mb-1">Deepgram Nova-2 Key (Optional — ~15s 1-Shot Transcription + Diarization)</label><input id="setDeepgramKey" type="password" placeholder="Deepgram Token ($200 free credits)..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
+            <div><label class="text-zinc-400 block mb-1">AssemblyAI API Key (Transcription + Host/Guest Diarization)</label><input id="setAssemblyKey" type="password" placeholder="AssemblyAI API key..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
+            <div><label class="text-zinc-400 block mb-1">Groq API Key (For AI Clip Selection &amp; Storyboarding)</label><input id="setGroqKey" type="password" placeholder="gsk_..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
             <div><label class="text-zinc-400 block mb-1">Pexels API Key (Optional if in Vercel Env)</label><input id="setPexelsKey" type="password" placeholder="Pexels key..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
             <div><label class="text-zinc-400 block mb-1">Gemini API Key (Optional)</label><input id="setGeminiKey" type="password" placeholder="AIza..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white" /></div>
             <label class="flex items-center gap-2 text-zinc-300"><input id="setUseVercel" type="checkbox" checked class="accent-blue-600" /> Use Vercel Server API routes</label>
@@ -514,8 +514,8 @@
         </div>
         <div class="surface-card rounded-xl p-5 space-y-2 text-xs text-zinc-300 leading-relaxed">
           <h3 class="font-semibold text-white">Honest System &amp; Free-Tier Capabilities</h3>
-          <p><strong>1–3 Hour Uploads:</strong> Audio extraction runs in-browser via FFmpeg.wasm WORKERFS mount so multi-GB video files never hit Vercel's 4.5 MB request limit.</p>
-          <p><strong>Free-Tier Limits:</strong> Groq Whisper free tier enforces requests-per-minute &amp; audio-seconds-per-day limits. Long 3-hour files may require splitting or paid Groq quota for full speed.</p>
+          <p><strong>Transcription Engine:</strong> Powered by AssemblyAI Universal-2 with automatic language detection and Host/Guest speaker diarization in a single fast upload.</p>
+          <p><strong>1–3 Hour Uploads:</strong> Compact speech extraction runs locally in-browser via FFmpeg.wasm WORKERFS so large video files upload fast without choking serverless memory.</p>
           <p><strong>Hybrid Rendering:</strong> When <code>RENDER_WORKER_URL</code> is configured in Vercel Env, final renders run on the external Docker FFmpeg worker (<code>worker/server.mjs</code>). Without it, browser rendering transcodes cleanly to 1080×1920 H.264 MP4 via FFmpeg.wasm.</p>
         </div>
       </section>
