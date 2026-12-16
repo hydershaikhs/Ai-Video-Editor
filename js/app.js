@@ -321,13 +321,19 @@ async function runWizardAnalysis() {
       }
 
       updateWiz(10, 'Extracting speech chunks locally...');
-      const chunks = await extractAudioChunks(state.pendingWizardFile.file, durationSec, (p, m) => updateWiz(Math.round(p * 0.35), m));
+      const useProxy = useServerGroq && !state.config.groqKey;
+      const chunks = await extractAudioChunks(
+        state.pendingWizardFile.file,
+        durationSec,
+        (p, m) => updateWiz(Math.round(p * 0.35), m),
+        { useVercelProxy: useProxy }
+      );
       if (state.cancelRequested) return;
 
       segments = await transcribeChunksWithGroq({
         chunks,
         groqKey: state.config.groqKey,
-        useVercelApi: useServerGroq && !state.config.groqKey,
+        useVercelApi: useProxy,
         captionLanguage: lang,
         onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
       });
