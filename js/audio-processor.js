@@ -115,7 +115,7 @@ export async function getFFmpegInstance(onLog = () => {}) {
 export async function extractAudioChunks(file, durationSec, onProgress = () => {}, options = {}) {
   const MAX_DIRECT_DECODE_BYTES = 120 * 1024 * 1024;
   const useVercelProxy = Boolean(options.useVercelProxy);
-  const CHUNK_SECONDS = useVercelProxy ? 115 : 580;
+  const CHUNK_SECONDS = options.chunkSeconds || (useVercelProxy ? 115 : 580);
   const isLongPodcast = durationSec && durationSec > 900;
 
   if (file.size <= MAX_DIRECT_DECODE_BYTES && !isLongPodcast) {
@@ -170,7 +170,7 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
   await ffmpeg.mount('WORKERFS', { files: [file] }, '/input');
 
   try {
-    const MP3_CHUNK_SEC = options.singleAudio ? 14400 : (useVercelProxy ? 1320 : 2700);
+    const MP3_CHUNK_SEC = options.singleAudio ? 14400 : (options.chunkSeconds || (useVercelProxy ? 1320 : 2700));
     onProgress(
       35,
       options.singleAudio
