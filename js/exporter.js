@@ -1,12 +1,15 @@
 /**
- * Zero-Watermark 9:16 Reel Exporter with Active-Speaker Tracking + Cinema Sound Effects
+ * Hybrid 1080x1920 MP4 (H.264 + AAC) & ZIP Exporter
+ * - Supports 3-bus mixed audio (Original Speech + Cinema SFX + Subtle Ambient Music)
+ * - Transcodes MediaRecorder WebM -> true H.264 + AAC MP4 via FFmpeg.wasm when browser records WebM
+ * - Packages all selected reels + SRT + Storyboard/SEO into a real `.zip` archive
  */
 
-import { formatSrtTime, formatTimecode } from './audio-processor.js';
+import { formatSrtTime, formatTimecode, getFFmpegInstance } from './audio-processor.js';
 import { ReelCanvasRenderer } from './canvas-renderer.js';
-import { createDemoAudioStream } from './demo-podcast.js';
 import { CinemaSoundEngine } from './sound-design.js';
 import { ActiveSpeakerTracker } from './speaker-tracker.js';
+import { createZipBlob } from './zip-builder.js';
 
 export function pickBestMimeType() {
   const candidates = [
@@ -19,6 +22,34 @@ export function pickBestMimeType() {
     if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) return type;
   }
   return 'video/webm';
+}
+
+async function transcodeWebmToMp4(webmBlob, onProgress = () => {}) {
+  try {
+    onProgress(92, 'Converting to H.264 + AAC MP4 (1080×1920)...');
+    const ffmpeg = await getFFmpegInstance();
+    const inputBytes = new Uint8Array(await webmBlob.arrayBuffer());
+    await ffmpeg.writeFile('render_in.webm', inputBytes);
+    await ffmpeg.exec([
+      '-y',
+      '-i', 'render_in.webm',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '20',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      'render_out.mp4',
+    ]);
+    const mp4Bytes = await ffmpeg.readFile('render_out.mp4');
+    await ffmpeg.deleteFile('render_in.webm').catch(() => {});
+    await ffmpeg.deleteFile('render_out.mp4').catch(() => {});
+    return { blob: new Blob([mp4Bytes.buffer], { type: 'video/mp4' }), ext: 'mp4', transcoded: true };
+  } catch (err) {
+    console.warn('FFmpeg.wasm MP4 transcode unavailable, delivering WebM fallback:', err);
+    return { blob: webmBlob, ext: 'webm', transcoded: false };
+  }
 }
 
 export async function exportReelVideo({
@@ -39,19 +70,21 @@ export async function exportReelVideo({
   const sfxEngine = new CinemaSoundEngine();
 
   const mimeType = pickBestMimeType();
-  const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
   const videoStream = offCanvas.captureStream(30);
 
   let mediaEl = null;
   let audioCtx = null;
-  let demoAudio = null;
-  let audioDest = null;
+  let bgmHandle = null;
   const combinedStream = new MediaStream();
   videoStream.getVideoTracks().forEach((t) => combinedStream.addTrack(t));
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   audioCtx = new AudioCtx();
-  audioDest = audioCtx.createMediaStreamDestination();
+  const audioDest = audioCtx.createMediaStreamDestination();
+
+  const originalVol = settings.originalMuted ? 0 : (settings.originalVolume ?? 1.0);
+  const sfxVol = settings.sfxMuted ? 0 : (settings.sfxVolume ?? 0.4);
+  const musicVol = settings.musicMuted ? 0 : (settings.musicVolume ?? 0.12);
 
   if (mediaUrl) {
     mediaEl = document.createElement(isAudioOnly ? 'audio' : 'video');
@@ -71,12 +104,16 @@ export async function exportReelVideo({
     });
 
     const srcNode = audioCtx.createMediaElementSource(mediaEl);
-    srcNode.connect(audioDest);
-    audioDest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
-  } else {
-    demoAudio = createDemoAudioStream(audioCtx);
-    demoAudio.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
+    const speechGain = audioCtx.createGain();
+    speechGain.gain.value = originalVol;
+    srcNode.connect(speechGain);
+    speechGain.connect(audioDest);
   }
+
+  if (musicVol > 0.005) {
+    bgmHandle = sfxEngine.startBackgroundMusic(audioCtx, audioDest, musicVol, reel.musicMood || 'editorial');
+  }
+  audioDest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
@@ -88,11 +125,8 @@ export async function exportReelVideo({
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
-  const donePromise = new Promise((resolve) => {
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: mimeType });
-      resolve({ blob, ext, filename: `${sanitizeFilename(reel.title)}_9x16.${ext}` });
-    };
+  const stopPromise = new Promise((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
   });
 
   recorder.start(250);
@@ -100,7 +134,6 @@ export async function exportReelVideo({
 
   const startWall = performance.now();
   const duration = Math.max(2, reel.duration);
-  const enableSfx = settings.enableSfx !== false;
 
   await new Promise((resolve) => {
     const step = () => {
@@ -111,11 +144,11 @@ export async function exportReelVideo({
       const activeSceneIdx = (reel.scenes || []).findIndex((s) => clipTime >= s.startOffset && clipTime <= s.endOffset);
       const activeScene = activeSceneIdx >= 0 ? reel.scenes[activeSceneIdx] : null;
 
-      if (enableSfx) {
+      if (sfxVol > 0.01) {
         if (reel.sfxCues?.length) {
-          sfxEngine.triggerSfxCues(audioCtx, audioDest, reel.id, reel.sfxCues, clipTime, 0.45);
+          sfxEngine.triggerSfxCues(audioCtx, audioDest, reel.id, reel.sfxCues, clipTime, sfxVol);
         } else if (activeScene) {
-          sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, 0.45);
+          sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, sfxVol);
         }
       }
 
@@ -149,8 +182,8 @@ export async function exportReelVideo({
         showSafeZones: false,
       });
 
-      const pct = Math.min(99, Math.round((clipTime / duration) * 100));
-      onProgress(pct, `Rendering ${resolution.width}×${resolution.height} (SFX + Speaker Cut) • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
+      const pct = Math.min(88, Math.round((clipTime / duration) * 88));
+      onProgress(pct, `Rendering ${resolution.width}×${resolution.height} • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
 
       if (clipTime >= duration || (mediaEl && mediaEl.ended)) {
         resolve();
@@ -166,15 +199,64 @@ export async function exportReelVideo({
     mediaEl.pause();
     mediaEl.removeAttribute('src');
   }
-  if (demoAudio) demoAudio.stop();
+  if (bgmHandle) bgmHandle.stop();
   if (audioCtx) {
     try {
       await audioCtx.close();
     } catch {}
   }
 
-  onProgress(100, 'Finalizing clean 9:16 video...');
-  return donePromise;
+  const rawBlob = await stopPromise;
+  let finalResult = { blob: rawBlob, ext: mimeType.includes('mp4') ? 'mp4' : 'webm' };
+
+  if (!mimeType.includes('mp4')) {
+    finalResult = await transcodeWebmToMp4(rawBlob, onProgress);
+  }
+
+  onProgress(100, `Ready (${finalResult.ext.toUpperCase()})!`);
+  return {
+    blob: finalResult.blob,
+    ext: finalResult.ext,
+    filename: `${sanitizeFilename(reel.title)}_1080x1920.${finalResult.ext}`,
+  };
+}
+
+export async function exportAllReelsAsZip({
+  reels,
+  mediaUrl,
+  isAudioOnly,
+  brollManager,
+  settings,
+  resolution,
+  onProgress = () => {},
+}) {
+  const zipEntries = [];
+  for (let i = 0; i < reels.length; i++) {
+    const reel = reels[i];
+    const rendered = await exportReelVideo({
+      reel,
+      mediaUrl,
+      isAudioOnly,
+      brollManager,
+      settings: {
+        ...settings,
+        accentColor: reel.accentColor || settings.accentColor,
+        highlightColor: reel.highlightColor || settings.highlightColor,
+      },
+      resolution,
+      onProgress: (pct, msg) => onProgress(Math.round(((i + pct / 100) / reels.length) * 95), `Clip ${i + 1}/${reels.length}: ${msg}`),
+    });
+
+    const folder = `${String(i + 1).padStart(2, '0')}_${sanitizeFilename(reel.title)}`;
+    zipEntries.push({ name: `${folder}/${rendered.filename}`, data: rendered.blob });
+    zipEntries.push({ name: `${folder}/subtitles.srt`, data: buildReelSrt(reel) });
+    zipEntries.push({ name: `${folder}/storyboard_and_seo.txt`, data: buildStoryboardSheet(reel) });
+  }
+
+  onProgress(98, 'Packaging 5-reel ZIP archive...');
+  const zipBlob = await createZipBlob(zipEntries);
+  onProgress(100, 'ZIP archive ready!');
+  return { blob: zipBlob, filename: 'AI_VIDEO_EDITOR_5_Reels_Pack.zip' };
 }
 
 export function triggerDownload(blob, filename) {
@@ -206,30 +288,36 @@ export function buildReelSrt(reel) {
 
 export function buildStoryboardSheet(reel) {
   const header = [
-    `AI VIDEO EDITOR — EDITORIAL STORYBOARD, SPEAKER CUTS & SEO PACK`,
-    `Title: ${reel.title} | Template: ${reel.templateId}`,
-    `Category: ${reel.category} | Viral Score: ${reel.viralScore}/100`,
+    `AI VIDEO EDITOR — EDITORIAL STORYBOARD & SEO PACK`,
+    `Title: ${reel.title} | Editing Personality: ${reel.personality || 'modern-podcast'}`,
+    `Category: ${reel.category} | Suggested Audience: ${reel.suggestedAudience || 'General'}`,
     `Source Timecode: ${formatTimecode(reel.startSec)} -> ${formatTimecode(reel.endSec)} (${reel.duration.toFixed(1)}s)`,
-    `Problem Solved: ${reel.problemSolved}`,
-    `Why Selected: ${reel.whySelected}`,
+    `Main Hook: ${reel.hookOverlay}`,
+    `Context: ${reel.contextSummary || ''}`,
+    `Why Selected: ${reel.whySelected || ''}`,
+    `Viewer Value: ${reel.viewerValue || ''}`,
+    `Retention Reason: ${reel.retentionReason || ''}`,
+    `Viral Assessment: ${reel.viralAssessment || ''}`,
     ``,
-    `=== INSTAGRAM / FACEBOOK / TIKTOK SEO ===`,
-    `SEO Reel Title: ${reel.seo?.reelTitle || reel.title}`,
-    `Caption:\n${reel.seo?.caption || ''}`,
+    `=== PLATFORM SEO (INSTAGRAM / FACEBOOK / TIKTOK) ===`,
+    `SEO Title: ${reel.seo?.title || reel.title}`,
+    `Keywords: ${reel.seo?.keywords || ''}`,
+    `Instagram Caption:\n${reel.seo?.instagramCaption || ''}`,
+    `Facebook Caption:\n${reel.seo?.facebookCaption || ''}`,
+    `TikTok Caption:\n${reel.seo?.tiktokCaption || ''}`,
     `Hashtags: ${reel.seo?.hashtags || ''}`,
     ``,
-    `=== STORYBOARD (SPEAKER FOCUS / TRANSITION / SFX / WHAT-HOW-WHY) ===`,
+    `=== STORYBOARD TIMELINE ===`,
   ];
 
   const scenes = (reel.scenes || []).map(
     (s, i) =>
-      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Speaker: ${s.speakerFocus} | Trans: ${s.transition} | Cam: ${s.cameraMotion} | Graphic: ${s.showGraphic ? s.graphicText : 'OFF'} | SFX: ${s.sfx}\n` +
-      `   WHAT: ${s.what || ''}\n` +
-      `   HOW:  ${s.how || ''}\n` +
-      `   WHY:  ${s.why || ''}`
+      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Mode: ${s.visualMode} | Speaker: ${s.speakerFocus} (${s.cropTightness}) | Trans: ${s.transition} | SFX: ${s.sfx}` +
+      (s.brollQuery ? ` | B-Roll: "${s.brollQuery}"` : '') +
+      `\n   WHAT: ${s.what || ''}\n   HOW:  ${s.how || ''}\n   WHY:  ${s.why || ''}`
   );
 
-  const script = `\n=== SPOKEN SCRIPT ===\n${(reel.words || []).map((w) => w.word).join(' ')}`;
+  const script = `\n=== ORIGINAL SPOKEN TRANSCRIPT ===\n${reel.originalTranscript || (reel.words || []).map((w) => w.word).join(' ')}`;
   return [...header, ...scenes, script].join('\n');
 }
 
