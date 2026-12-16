@@ -109,10 +109,13 @@ export async function getFFmpegInstance(onLog = () => {}) {
 
 /**
  * Extract lightweight 16kHz speech chunks without ever sending multi-GB video to Vercel.
+ * - Direct browser Groq key: uses 10-minute chunks (~19.2 MB WAV, < 25 MB Groq limit) to minimize RPM!
+ * - Vercel /api/transcribe proxy: uses 115s WAV (~3.68 MB) or 10-min 48kbps MP3 (~3.6 MB) (< 4.5 MB Vercel limit).
  */
-export async function extractAudioChunks(file, durationSec, onProgress = () => {}) {
+export async function extractAudioChunks(file, durationSec, onProgress = () => {}, options = {}) {
   const MAX_DIRECT_DECODE_BYTES = 220 * 1024 * 1024;
-  const CHUNK_SECONDS = 110; // ~3.52 MB WAV or ~0.66 MB MP3 (< 4.5 MB Vercel limit)
+  const useVercelProxy = Boolean(options.useVercelProxy);
+  const CHUNK_SECONDS = useVercelProxy ? 115 : 580; // ~9.6 min (~18.5 MB WAV) when direct to Groq!
 
   if (file.size <= MAX_DIRECT_DECODE_BYTES) {
     try {
@@ -166,14 +169,15 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
   await ffmpeg.mount('WORKERFS', { files: [file] }, '/input');
 
   try {
-    onProgress(35, 'Extracting compact 48kbps MP3 speech chunks...');
+    onProgress(35, 'Extracting compact 48kbps MP3 speech chunks (~10 min each)...');
+    const MP3_CHUNK_SEC = 580; // ~3.48 MB MP3 per 9.6 min (safe <4.5MB Vercel & <25MB Groq)
     await ffmpeg.exec([
       '-i', `/input/${file.name}`,
       '-vn',
       '-ar', '16000',
       '-ac', '1',
       '-f', 'segment',
-      '-segment_time', String(CHUNK_SECONDS),
+      '-segment_time', String(MP3_CHUNK_SEC),
       '-c:a', 'libmp3lame',
       '-b:a', '48k',
       'out_%03d.mp3',
@@ -187,8 +191,8 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
         if (!data || data.length === 0) break;
         chunks.push({
           index: i,
-          startSec: i * CHUNK_SECONDS,
-          endSec: Math.min(durationSec || (i + 1) * CHUNK_SECONDS, (i + 1) * CHUNK_SECONDS),
+          startSec: i * MP3_CHUNK_SEC,
+          endSec: Math.min(durationSec || (i + 1) * MP3_CHUNK_SEC, (i + 1) * MP3_CHUNK_SEC),
           blob: new Blob([data.buffer], { type: 'audio/mpeg' }),
           filename: name,
         });
