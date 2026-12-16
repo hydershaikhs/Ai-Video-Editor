@@ -1,55 +1,44 @@
 /**
- * Built-in Podcast Studio Demo Generator
- * Lets the user test the full pipeline (7 viral reels, animated motion graphics,
- * storyboard editing, and zero-watermark video export) in 1 click without needing
- * a 3-hour file or paid API key first.
+ * Realistic 5-Clip Podcast Studio Demo (Raj Shamani / DOAC Pacing)
+ * Represents a 2h 45m podcast analyzed into 5 crisp 22-28s clips:
+ * Curiosity Hook, Problem Solver, Humor/Relatable, Contrarian Truth, Deep Payoff.
  */
 
 import { interpolateWords } from './audio-processor.js';
 
-export const DEMO_PODCAST_TITLE = 'Founder Secrets & Viral Growth — Episode #142 (3-Hr Simulation)';
-export const DEMO_PODCAST_DURATION = 10800; // 3 hours simulated timeline
+export const DEMO_PODCAST_TITLE = 'Founder & Creator Mindset Podcast — Ep. 142 (2h 45m Demo)';
+export const DEMO_PODCAST_DURATION = 9900; // 2h 45m timeline
 
 export function getDemoTranscriptSegments() {
-  const rawEntries = [
+  const entries = [
     {
-      start: 42,
-      end: 78,
-      text: "Stop posting boring podcast clips! The biggest mistake creators make is starting with 'Hi guys welcome back'. Nobody cares until you open a curiosity loop in the first two seconds. Watch what happened when we flipped our intro: retention jumped 340 percent overnight.",
+      start: 118,
+      end: 143,
+      text: "Stop blaming the algorithm for low views. The real problem is your first two seconds feel like a boring lecture. When you start right inside the tension, people physically cannot scroll away.",
     },
     {
-      start: 740,
-      end: 782,
-      text: "Here is the secret nobody tells you about the algorithm: it does not push high production quality, it pushes unresolved tension. If the viewer's brain asks 'wait how did that happen?' in second three, they physically cannot scroll past your reel.",
+      start: 1420,
+      end: 1446,
+      text: "How do top 1% creators stay consistent when nobody is watching? They follow the 90-day boring rule: fix one small bottleneck every single morning instead of chasing shiny new shortcuts.",
     },
     {
-      start: 2150,
-      end: 2196,
-      text: "Most editors think motion graphics are just fancy transitions. Wrong! Motion graphics exist to reset human attention every four seconds. Every zoom punch, every kinetic text pop, and every sound hit is a micro-hook keeping dopamine alive.",
+      start: 3890,
+      end: 3914,
+      text: "Bro I literally spent forty thousand rupees on a fancy cinema camera and got 180 views. Then my friend shot a 24-second truth bomb on a cracked phone and hit two million overnight. That hurt my ego so bad!",
     },
     {
-      start: 4320,
-      end: 4364,
-      text: "We lost fifty thousand dollars in ninety days because we scaled ads before fixing our hook. The truth is your first three seconds decide ninety percent of your views. Fix the hook, and even a phone recording beats a cinema camera.",
+      start: 6210,
+      end: 6236,
+      text: "Nobody tells you this secret about money and careers: working hard in the wrong room only makes you tired faster. One right conversation can save you five years of silent struggle.",
     },
     {
-      start: 6480,
-      end: 6525,
-      text: "Why do 99 percent of three-hour podcasts die with two hundred views? Because editors cut random funny moments instead of emotional spikes. A real viral clip needs three beats: shock, tension, and a contrarian payoff.",
-    },
-    {
-      start: 8510,
-      end: 8556,
-      text: "Imagine editing six viral reels from a three-hour podcast in four minutes without paying monthly watermark subscriptions. When AI builds the storyboard and kinetic captions automatically, one editor can run an entire media agency.",
-    },
-    {
-      start: 9920,
-      end: 9962,
-      text: "Never end a reel with 'follow for more'. Instead, loop your final sentence straight back into your opening hook so viewers watch twice by accident. That single trick doubled our average watch time.",
+      start: 8450,
+      end: 8475,
+      text: "Why do most three-hour podcasts never go viral? Because editors put flashy graphics on every second. Real luxury editing knows when to stay invisible so the story hits harder.",
     },
   ];
 
-  return rawEntries.map((item) => ({
+  return entries.map((item) => ({
     start: item.start,
     end: item.end,
     text: item.text,
@@ -57,25 +46,20 @@ export function getDemoTranscriptSegments() {
   }));
 }
 
-/**
- * Generates an ambient synthesized stereo podcast studio audio track (WebAudio)
- * for demo playback & export when no video file is loaded yet.
- */
 export function createDemoAudioStream(ctx) {
   const dest = ctx.createMediaStreamDestination();
   const master = ctx.createGain();
-  master.gain.value = 0.14;
+  master.gain.value = 0.08;
   master.connect(dest);
   master.connect(ctx.destination);
 
-  // Subtle warm studio pad chord
-  const freqs = [110, 164.81, 220, 277.18];
+  const freqs = [98.0, 146.83, 196.0];
   const oscs = freqs.map((f) => {
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.value = f;
     const g = ctx.createGain();
-    g.gain.value = 0.08;
+    g.gain.value = 0.06;
     o.connect(g);
     g.connect(master);
     o.start();
