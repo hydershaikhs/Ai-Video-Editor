@@ -1,30 +1,41 @@
 /**
  * Procedural WebAudio Cinema Sound Design Engine
- * Generates crisp Whoosh, Bass Impact, Soft Pop, and Cinema Riser SFX
- * synced to Storyboard Beat transitions — works in both live preview & video export!
+ * Triggers exact word-synced SFX cues (`sfxCues[]`) & beat transitions
+ * in both Live Preview and Zero-Watermark Export.
  */
 
 export class CinemaSoundEngine {
   constructor() {
-    this.lastTriggeredBeatKey = '';
+    this.firedKeys = new Set();
   }
 
   reset() {
-    this.lastTriggeredBeatKey = '';
+    this.firedKeys.clear();
   }
 
-  /**
-   * Trigger SFX once when entering a storyboard beat during playback/export.
-   */
+  triggerSfxCues(audioCtx, destNode, reelId, sfxCues = [], clipTimeSec, sfxVolume = 0.45) {
+    if (!audioCtx || !sfxCues.length || sfxVolume <= 0.01) return;
+    sfxCues.forEach((cue, idx) => {
+      if (!cue || !cue.type || cue.type === 'none') return;
+      const diff = clipTimeSec - cue.at;
+      if (diff >= 0 && diff <= 0.22) {
+        const key = `${reelId}_c${idx}_${cue.at}`;
+        if (!this.firedKeys.has(key)) {
+          this.firedKeys.add(key);
+          this.playSfx(audioCtx, destNode, cue.type, sfxVolume);
+        }
+      }
+    });
+  }
+
   triggerIfBeatEntered(audioCtx, destNode, reelId, sceneIdx, scene, clipTimeSec, sfxVolume = 0.45) {
     if (!audioCtx || !scene || !scene.sfx || scene.sfx === 'none' || sfxVolume <= 0.01) return;
     const elapsed = clipTimeSec - scene.startOffset;
-    if (elapsed < 0 || elapsed > 0.25) return;
+    if (elapsed < 0 || elapsed > 0.22) return;
 
     const key = `${reelId}_s${sceneIdx}`;
-    if (this.lastTriggeredBeatKey === key) return;
-    this.lastTriggeredBeatKey = key;
-
+    if (this.firedKeys.has(key)) return;
+    this.firedKeys.add(key);
     this.playSfx(audioCtx, destNode, scene.sfx, sfxVolume);
   }
 
