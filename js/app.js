@@ -1,9 +1,12 @@
-import { extractAudioChunks, formatTimecode, parseTranscriptText, probeMediaFile } from './audio-processor.js';
+import { alignEditedWords, extractAudioChunks, formatTimecode, parseTranscriptText, probeMediaFile } from './audio-processor.js';
 import {
-  analyzePodcastForViralReels,
+  analyzePodcastClipsOnly,
+  generateStoryboardsForSelectedClips,
   regenerateSingleClipDirector,
   transcribeWithAssemblyAI,
+  VISUAL_MODES,
 } from './ai-engine.js';
+import { ActiveSpeakerTracker } from './speaker-tracker.js';
 import { BRollManager } from './broll-engine.js';
 import { EDITING_KNOWLEDGE_BASE, EDITING_PERSONALITIES, loadCreativePreferences } from './editing-knowledge-base.js';
 import { VideoEditorController } from './editor-ui.js';
@@ -34,7 +37,7 @@ const state = {
   pendingChunkCache: null,
   cancelRequested: false,
   creativePrefs: loadCreativePreferences(),
-  serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false, hasPexels: false, hasRenderWorker: false },
+  serverCapabilities: { hasAssemblyAI: false, hasGroq: false, hasGemini: false, hasClaude: false, hasPexels: false, hasRenderWorker: false },
   config: {
     provider: 'groq',
     assemblyaiKey: '',
@@ -201,7 +204,7 @@ function bindDashboardAndWizard() {
     if (e.target.files?.[0]) handlePickedPodcastFile(e.target.files[0]);
   });
 
-  document.getElementById('dashYoutubeBtn').addEventListener('click', () => {
+  document.getElementById('dashYoutubeBtn').addEventListener('click', async () => {
     const url = document.getElementById('dashYoutubeInput').value.trim();
     const note = document.getElementById('dashYoutubeNote');
     note.classList.remove('hidden');
@@ -209,8 +212,25 @@ function bindDashboardAndWizard() {
       note.textContent = 'Enter a YouTube podcast URL first.';
       return;
     }
-    note.textContent =
-      'Note: Direct YouTube video downloading is blocked in browsers and Vercel functions due to YouTube DRM/CORS restrictions. Download the MP4 locally or paste the YouTube transcript/SRT using "Import SRT / Transcript" above.';
+    note.textContent = 'Checking YouTube link...';
+    try {
+      const res = await fetch('/api/youtube', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        note.textContent = data.error || 'Could not inspect URL.';
+        return;
+      }
+      if (!document.getElementById('wizTitleInput').value.trim()) {
+        document.getElementById('wizTitleInput').value = data.title || 'YouTube Podcast';
+      }
+      note.innerHTML = `<strong>${esc(data.title)}</strong> (${esc(data.author)}) — ${esc(data.message)}`;
+    } catch {
+      note.textContent = 'Download the podcast MP4 locally and drop it above — direct browser WORKERFS processes up to 4GB cleanly.';
+    }
   });
 
   // Wizard controls
@@ -224,18 +244,47 @@ function bindDashboardAndWizard() {
   });
   document.getElementById('wizRetryBtn').addEventListener('click', () => runWizardAnalysis());
   document.getElementById('wizOpenSettingsBtn').addEventListener('click', () => switchView('settings'));
-  document.getElementById('wizToStyleBtn').addEventListener('click', () => showWizardStep(4));
+
+  document.getElementById('wizSelectAllBtn').addEventListener('click', () => {
+    const reels = state.activeProject?.reels || [];
+    const allChecked = reels.length > 0 && reels.every((r) => r.selected);
+    reels.forEach((r) => (r.selected = !allChecked));
+    renderWizardStep3(reels);
+  });
+
+  document.getElementById('wizToStyleBtn').addEventListener('click', () => enterStoryboardApprovalStep());
+  document.getElementById('wizBackToClipsBtn').addEventListener('click', () => showWizardStep(3));
   document.getElementById('wizFinishGenerateBtn').addEventListener('click', async () => {
+    const reels = state.activeProject?.reels || [];
+    reels.forEach((r) => {
+      if (r.selected) {
+        r.storyboardApproved = true;
+        if ((r.scenes || []).some((s) => s._dialogueEdited)) {
+          const combined = (r.scenes || []).map((s) => s.dialogue || '').join(' ').trim();
+          if (combined) {
+            r.words = alignEditedWords(combined, r.words, r.duration);
+            r.originalTranscript = combined;
+          }
+        }
+      }
+    });
+    if (state.activeProject) state.activeProject.status = 'completed';
     await persistActiveProject();
+    const firstIdx = reels.findIndex((r) => r.selected);
+    state.activeReelIdx = firstIdx >= 0 ? firstIdx : 0;
     switchView('clips');
   });
 
   document.getElementById('clipsDownloadZipBtn').addEventListener('click', async () => {
     const reels = (state.activeProject?.reels || []).filter((r) => r.selected);
-    if (!reels.length) return;
+    if (!reels.length) {
+      setGlobalProgress(0, 'Check at least one clip to export.');
+      return;
+    }
     try {
       const zip = await exportAllReelsAsZip({
         reels,
+        segments: state.activeProject?.segments || [],
         mediaUrl: state.mediaUrl,
         isAudioOnly: state.isAudioOnly,
         brollManager,
@@ -372,7 +421,7 @@ async function runWizardAnalysis() {
       (provider === 'claude' && state.serverCapabilities.hasClaude)
     );
 
-    const analysis = await analyzePodcastForViralReels({
+    const analysis = await analyzePodcastClipsOnly({
       segments,
       provider,
       apiKey,
@@ -380,18 +429,34 @@ async function runWizardAnalysis() {
       durationSec,
       captionLanguage: lang,
       creativePrefs: state.creativePrefs,
-      onProgress: (p, m) => updateWiz(70 + Math.round(p * 0.3), m),
+      onProgress: (p, m) => updateWiz(70 + Math.round(p * 0.22), m),
     });
 
     if (state.cancelRequested) return;
 
+    // Audiovisual Speaker-to-Face calibration across the episode footage
+    let episodeProfile = null;
+    if (state.mediaUrl && !state.isAudioOnly) {
+      updateWiz(94, 'Running audiovisual Speaker-to-Face matching on landscape video...');
+      const tracker = new ActiveSpeakerTracker();
+      const firstEnd = Math.min(durationSec || 60, (analysis.reels[0]?.endSec || 60));
+      const firstStart = Math.max(0, analysis.reels[0]?.startSec || 0);
+      episodeProfile = await tracker.calibrateAudiovisualSpeakers(state.mediaUrl, segments, firstStart, firstEnd);
+      analysis.reels.forEach((r) => {
+        r.speakerProfile = episodeProfile;
+        if (episodeProfile?.speakerA) r.hostLeftPan = Math.round((episodeProfile.speakerA.fx - 0.5) * 220);
+        if (episodeProfile?.speakerB) r.guestRightPan = Math.round((episodeProfile.speakerB.fx - 0.5) * 220);
+      });
+    }
+
     const project = {
       id: `proj_${Date.now()}`,
       title,
-      status: 'completed',
+      status: 'clips_pending',
       durationSec,
       language: lang,
       podcastTone: analysis.podcastTone,
+      speakerProfile: episodeProfile,
       segments,
       reels: analysis.reels,
     };
@@ -403,13 +468,7 @@ async function runWizardAnalysis() {
     recordUsage({ minutes: durationSec / 60, clips: analysis.reels.length });
     refreshUsageUi();
 
-    await brollManager.prefetchForReels(project.reels, {
-      pexelsKey: state.config.pexelsKey,
-      useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
-    });
-
     renderWizardStep3(project.reels);
-    renderWizardStep4();
     showWizardStep(3);
   } catch (err) {
     logEl.textContent = `Error: ${err.message}`;
@@ -419,41 +478,189 @@ async function runWizardAnalysis() {
   }
 }
 
+function updateSelectedCountUi() {
+  const count = (state.activeProject?.reels || []).filter((r) => r.selected).length;
+  const lbl = document.getElementById('wizSelectedCount');
+  if (lbl) lbl.textContent = `${count} selected`;
+  const btn = document.getElementById('wizSelectAllBtn');
+  const total = (state.activeProject?.reels || []).length;
+  if (btn) btn.textContent = count === total && total > 0 ? 'Unselect All' : `Select All ${total || 6}`;
+}
+
 function renderWizardStep3(reels) {
   const list = document.getElementById('wizClipsList');
-  list.innerHTML = reels
-    .map(
-      (r, idx) => `
-      <div class="surface-elevated rounded-lg p-3 space-y-1 text-xs">
-        <div class="flex items-center justify-between">
-          <label class="flex items-center gap-2 font-semibold text-white">
-            <input type="checkbox" data-wizidx="${idx}" ${r.selected ? 'checked' : ''} class="wiz-clip-chk accent-blue-600" />
-            #${idx + 1} ${esc(r.title)}
-          </label>
-          <span class="font-mono text-sky-300">${formatTimecode(r.startSec)} – ${formatTimecode(r.endSec)} (${r.duration.toFixed(0)}s)</span>
-        </div>
-        <p class="text-zinc-400">${esc(r.whySelected || r.contextSummary)}</p>
-        <p class="text-[11px] text-zinc-500 line-clamp-2">"${esc(r.originalTranscript)}"</p>
-      </div>`
-    )
-    .join('');
+  list.innerHTML = '';
+  updateSelectedCountUi();
 
-  list.querySelectorAll('.wiz-clip-chk').forEach((chk) => {
+  reels.forEach((r, idx) => {
+    const card = document.createElement('div');
+    card.className = `surface-elevated rounded-xl p-3.5 space-y-2.5 text-xs border ${r.selected ? 'border-blue-500/70' : 'border-white/10'}`;
+
+    const mediaPreviewHtml =
+      state.mediaUrl && !state.isAudioOnly
+        ? `<div class="relative rounded-lg overflow-hidden bg-black aspect-video">
+             <video class="wiz-vid w-full h-full object-cover" playsinline preload="metadata"></video>
+             <div class="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-2 bg-black/70 backdrop-blur px-2 py-1 rounded">
+               <div class="flex items-center gap-1.5">
+                 <button type="button" class="wiz-play px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold">▶ Play</button>
+                 <button type="button" class="wiz-replay px-2 py-0.5 rounded bg-zinc-800 text-zinc-200 text-[10px]">↺ Replay</button>
+               </div>
+               <span class="wiz-vtime font-mono text-[10px] text-sky-300">0.0s / ${r.duration.toFixed(0)}s</span>
+             </div>
+           </div>`
+        : `<div class="rounded-lg bg-zinc-950 p-3 text-[11px] text-zinc-500 font-mono">Audio-only source (${formatTimecode(r.startSec)} – ${formatTimecode(r.endSec)})</div>`;
+
+    card.innerHTML = `
+      ${mediaPreviewHtml}
+      <div class="flex items-start justify-between gap-2">
+        <label class="flex items-center gap-2 font-semibold text-white cursor-pointer">
+          <input type="checkbox" ${r.selected ? 'checked' : ''} class="wiz-clip-chk accent-blue-600 w-4 h-4" />
+          <span>#${idx + 1} ${esc(r.title)}</span>
+        </label>
+        <span class="font-mono text-sky-300 shrink-0">${formatTimecode(r.startSec)} – ${formatTimecode(r.endSec)} (${r.duration.toFixed(0)}s)</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5 text-[10px]">
+        <span class="px-2 py-0.5 rounded bg-blue-600/20 text-sky-300">${esc(r.category || 'Topic')}</span>
+        <span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">Speaker: ${esc(r.mainSpeaker || 'Auto')}</span>
+      </div>
+      <div class="text-[11px] text-white font-medium">Hook: "${esc(r.hookOverlay)}"</div>
+      <p class="text-[11px] text-zinc-400"><strong>Why picked:</strong> ${esc(r.whySelected)}</p>
+      <p class="text-[11px] text-zinc-400"><strong>Audience value:</strong> ${esc(r.viewerValue || r.contextSummary)}</p>
+      <div class="p-2 rounded bg-zinc-950 border border-white/5 text-[11px] text-zinc-300 max-h-20 overflow-y-auto leading-relaxed">"${esc(r.previewTranscript || r.originalTranscript)}"</div>
+    `;
+
+    const chk = card.querySelector('.wiz-clip-chk');
     chk.addEventListener('change', (e) => {
-      const i = Number(e.target.getAttribute('data-wizidx'));
-      if (state.activeProject?.reels[i]) state.activeProject.reels[i].selected = e.target.checked;
+      r.selected = e.target.checked;
+      card.classList.toggle('border-blue-500/70', r.selected);
+      card.classList.toggle('border-white/10', !r.selected);
+      updateSelectedCountUi();
+      persistActiveProject();
     });
+
+    const vid = card.querySelector('.wiz-vid');
+    if (vid && state.mediaUrl) {
+      vid.src = state.mediaUrl;
+      vid.onloadedmetadata = () => {
+        vid.currentTime = Math.min(vid.duration || r.startSec, r.startSec + 0.5);
+      };
+      const playBtn = card.querySelector('.wiz-play');
+      const replayBtn = card.querySelector('.wiz-replay');
+      const timeLbl = card.querySelector('.wiz-vtime');
+
+      vid.ontimeupdate = () => {
+        const rel = Math.max(0, vid.currentTime - r.startSec);
+        timeLbl.textContent = `${rel.toFixed(1)}s / ${r.duration.toFixed(0)}s`;
+        if (vid.currentTime >= r.endSec) {
+          vid.pause();
+          playBtn.textContent = '▶ Play';
+        }
+      };
+
+      playBtn.addEventListener('click', () => {
+        if (!vid.paused) {
+          vid.pause();
+          playBtn.textContent = '▶ Play';
+        } else {
+          if (vid.currentTime < r.startSec || vid.currentTime >= r.endSec - 0.1) {
+            vid.currentTime = r.startSec;
+          }
+          vid.play().catch(() => {});
+          playBtn.textContent = '⏸ Pause';
+        }
+      });
+
+      replayBtn.addEventListener('click', () => {
+        vid.currentTime = r.startSec;
+        vid.play().catch(() => {});
+        playBtn.textContent = '⏸ Pause';
+      });
+    }
+
+    list.appendChild(card);
   });
 }
 
-function renderWizardStep4() {
+async function enterStoryboardApprovalStep() {
+  const selected = (state.activeProject?.reels || []).filter((r) => r.selected);
+  if (!selected.length) {
+    setGlobalProgress(0, 'Select at least 1 clip checkbox to generate its storyboard.');
+    return;
+  }
+
+  // Stop any playing Step 3 clip previews before proceeding
+  document.querySelectorAll('.wiz-vid').forEach((v) => {
+    try { v.pause(); } catch {}
+  });
+
+  showWizardStep(4);
+  renderWizardStyleCards();
+  const statusEl = document.getElementById('wizStoryboardStatus');
+  const cardsEl = document.getElementById('wizStoryboardCards');
+  const approveBtn = document.getElementById('wizFinishGenerateBtn');
+
+  const ungenerated = selected.filter((r) => !r.storyboardGenerated);
+  if (ungenerated.length > 0) {
+    approveBtn.disabled = true;
+    cardsEl.innerHTML = '<div class="p-6 text-center text-xs text-sky-300">Generating detailed creative storyboards & audiovisual speaker matching for your selected clips...</div>';
+    try {
+      const provider = state.config.provider;
+      const apiKey = provider === 'groq' ? state.config.groqKey : provider === 'gemini' ? state.config.geminiKey : state.config.claudeKey;
+      const serverCanRun = state.config.useVercelApi && (
+        (provider === 'groq' && state.serverCapabilities.hasGroq) ||
+        (provider === 'gemini' && state.serverCapabilities.hasGemini) ||
+        (provider === 'claude' && state.serverCapabilities.hasClaude)
+      );
+
+      // Per-clip audiovisual calibration if multi-person video is active
+      if (state.mediaUrl && !state.isAudioOnly) {
+        const tracker = new ActiveSpeakerTracker();
+        for (let i = 0; i < ungenerated.length; i++) {
+          const r = ungenerated[i];
+          statusEl.textContent = `Matching voices to faces for clip ${i + 1}/${ungenerated.length}...`;
+          const prof = await tracker.calibrateAudiovisualSpeakers(state.mediaUrl, state.activeProject?.segments || [], r.startSec, r.endSec);
+          r.speakerProfile = prof;
+          r.hostLeftPan = Math.round((prof.speakerA.fx - 0.5) * 220);
+          r.guestRightPan = Math.round((prof.speakerB.fx - 0.5) * 220);
+        }
+      }
+
+      await generateStoryboardsForSelectedClips({
+        reels: ungenerated,
+        provider,
+        apiKey,
+        useVercelApi: serverCanRun && !apiKey,
+        captionLanguage: state.activeProject?.language || state.config.captionLanguage,
+        creativePrefs: state.creativePrefs,
+        onProgress: (p, m) => {
+          statusEl.textContent = m;
+          setGlobalProgress(p, m);
+        },
+      });
+
+      await brollManager.prefetchForReels(ungenerated, {
+        pexelsKey: state.config.pexelsKey,
+        useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
+      });
+      await persistActiveProject();
+    } catch (err) {
+      statusEl.textContent = `Storyboard error: ${err.message}`;
+    } finally {
+      approveBtn.disabled = false;
+    }
+  }
+
+  statusEl.textContent = 'Review & customize scenes, dialogue, speaker tracking, motion graphics, or B-roll before approving.';
+  renderWizardStep4();
+}
+
+function renderWizardStyleCards() {
   const box = document.getElementById('wizStyleCards');
   box.innerHTML = EDITING_PERSONALITIES.slice(0, 6)
     .map(
       (p) => `
-      <button data-pers="${p.id}" class="wiz-pers-btn surface-elevated rounded-lg p-3 text-left hover:border-blue-500 transition">
-        <div class="font-semibold text-white text-xs">${esc(p.name)}</div>
-        <div class="text-[11px] text-zinc-400 mt-1">${esc(p.desc)}</div>
+      <button data-pers="${p.id}" class="wiz-pers-btn surface-elevated rounded-lg p-2.5 text-left hover:border-blue-500 transition">
+        <div class="font-semibold text-white text-[11px] truncate">${esc(p.name)}</div>
       </button>`
     )
     .join('');
@@ -461,10 +668,123 @@ function renderWizardStep4() {
   box.querySelectorAll('.wiz-pers-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const pid = btn.getAttribute('data-pers');
-      (state.activeProject?.reels || []).forEach((r) => (r.personality = pid));
+      (state.activeProject?.reels || []).filter((r) => r.selected).forEach((r) => (r.personality = pid));
       box.querySelectorAll('.wiz-pers-btn').forEach((b) => b.classList.remove('border-blue-500'));
       btn.classList.add('border-blue-500');
+      renderWizardStep4();
     });
+  });
+}
+
+function renderWizardStep4() {
+  renderWizardStyleCards();
+  const box = document.getElementById('wizStoryboardCards');
+  const selected = (state.activeProject?.reels || []).filter((r) => r.selected);
+  box.innerHTML = '';
+
+  selected.forEach((r) => {
+    const clipCard = document.createElement('div');
+    clipCard.className = 'surface-elevated rounded-xl p-4 space-y-3 text-xs';
+    const prof = r.speakerProfile;
+    const profBadge = prof
+      ? `<span class="text-[10px] px-2 py-0.5 rounded ${prof.uncertain ? 'bg-amber-900/40 text-amber-300' : 'bg-emerald-900/40 text-emerald-300'}">${esc(prof.note)}</span>`
+      : '';
+
+    clipCard.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+        <div>
+          <span class="font-semibold text-white">${esc(r.title)}</span>
+          <span class="ml-2 font-mono text-sky-300 text-[11px]">${formatTimecode(r.startSec)} – ${formatTimecode(r.endSec)}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          ${profBadge}
+          <button type="button" class="sb-swap px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200">Swap L/R Speakers</button>
+        </div>
+      </div>
+      <div class="sb-scenes space-y-2"></div>
+    `;
+
+    clipCard.querySelector('.sb-swap').addEventListener('click', () => {
+      const old = r.hostLeftPan ?? -56;
+      r.hostLeftPan = r.guestRightPan ?? 56;
+      r.guestRightPan = old;
+      if (r.speakerProfile) {
+        const tmp = r.speakerProfile.speakerA;
+        r.speakerProfile.speakerA = r.speakerProfile.speakerB;
+        r.speakerProfile.speakerB = tmp;
+        r.speakerProfile.uncertain = false;
+        r.speakerProfile.note = 'Speaker A / B sides swapped manually.';
+      }
+      renderWizardStep4();
+      persistActiveProject();
+    });
+
+    const scenesWrap = clipCard.querySelector('.sb-scenes');
+    (r.scenes || []).forEach((s, si) => {
+      const row = document.createElement('div');
+      row.className = 'rounded-lg bg-zinc-950 border border-white/5 p-3 space-y-2';
+      const modeOpts = VISUAL_MODES.map((m) => `<option value="${m.id}" ${s.visualMode === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('');
+      row.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold text-sky-300 text-[11px]">SCENE ${si + 1}: ${esc(s.label)} (${s.startOffset}s – ${s.endOffset}s)</span>
+          <span class="text-[10px] text-zinc-500">${esc(s.why || '')}</span>
+        </div>
+        <textarea class="sb-dialogue w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1.5 text-[11px] text-white" rows="2" placeholder="Scene dialogue...">${esc(s.dialogue || s.what || '')}</textarea>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+          <select class="sb-spk bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white">
+            <option value="auto" ${s.speakerFocus === 'auto' ? 'selected' : ''}>Auto Speaker</option>
+            <option value="host-left" ${s.speakerFocus === 'host-left' ? 'selected' : ''}>Speaker A</option>
+            <option value="guest-right" ${s.speakerFocus === 'guest-right' ? 'selected' : ''}>Speaker B</option>
+            <option value="wide-safe" ${s.speakerFocus === 'wide-safe' ? 'selected' : ''}>Wide Safe</option>
+          </select>
+          <select class="sb-vis bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white">${modeOpts}</select>
+          <select class="sb-move bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white">
+            <option value="slow-push-in" ${(s.cameraMovement || 'slow-push-in') === 'slow-push-in' ? 'selected' : ''}>Slow Push-In</option>
+            <option value="subtle-punch-in" ${s.cameraMovement === 'subtle-punch-in' ? 'selected' : ''}>Subtle Punch-In</option>
+            <option value="smooth-pan" ${s.cameraMovement === 'smooth-pan' ? 'selected' : ''}>Smooth Pan</option>
+            <option value="static" ${s.cameraMovement === 'static' ? 'selected' : ''}>Static Clean</option>
+          </select>
+          <select class="sb-sfx bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white">
+            <option value="none" ${s.sfx === 'none' ? 'selected' : ''}>No SFX</option>
+            <option value="subtle-whoosh" ${s.sfx === 'subtle-whoosh' ? 'selected' : ''}>Whoosh</option>
+            <option value="soft-pop" ${s.sfx === 'soft-pop' ? 'selected' : ''}>Soft Pop</option>
+            <option value="camera-shutter" ${s.sfx === 'camera-shutter' ? 'selected' : ''}>Shutter</option>
+            <option value="impact-hit" ${s.sfx === 'impact-hit' ? 'selected' : ''}>Soft Impact</option>
+            <option value="riser" ${s.sfx === 'riser' ? 'selected' : ''}>Riser</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+          <input type="text" class="sb-kw bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white" value="${esc(s.displayKeyword || '')}" placeholder="Graphic keyword..." />
+          <input type="text" class="sb-broll bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-white" value="${esc(s.brollQuery || '')}" placeholder="B-roll concept / query..." />
+          <div class="flex gap-1.5">
+            <button type="button" class="sb-broll-clear px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-rose-300 text-[10px]">Remove B-Roll / GFX</button>
+          </div>
+        </div>`;
+
+      row.querySelector('.sb-dialogue').addEventListener('input', (e) => {
+        s.dialogue = e.target.value;
+        s._dialogueEdited = true;
+      });
+      row.querySelector('.sb-spk').addEventListener('change', (e) => { s.speakerFocus = e.target.value; });
+      row.querySelector('.sb-vis').addEventListener('change', (e) => { s.visualMode = e.target.value; });
+      row.querySelector('.sb-move').addEventListener('change', (e) => { s.cameraMovement = e.target.value; });
+      row.querySelector('.sb-sfx').addEventListener('change', (e) => { s.sfx = e.target.value; });
+      row.querySelector('.sb-kw').addEventListener('input', (e) => {
+        s.displayKeyword = e.target.value;
+        s.graphicData = { ...(s.graphicData || {}), keyword: e.target.value };
+      });
+      row.querySelector('.sb-broll').addEventListener('input', (e) => { s.brollQuery = e.target.value; });
+      row.querySelector('.sb-broll-clear').addEventListener('click', () => {
+        s.visualMode = 'speaker-only';
+        s.brollQuery = '';
+        s.displayKeyword = '';
+        renderWizardStep4();
+      });
+
+      scenesWrap.appendChild(row);
+    });
+
+    box.appendChild(clipCard);
   });
 }
 
@@ -530,6 +850,7 @@ function renderClipReviewPage() {
     card.querySelector('.rev-dl').addEventListener('click', async () => {
       const res = await exportReelVideo({
         reel: r,
+        segments: state.activeProject?.segments || [],
         mediaUrl: state.mediaUrl,
         isAudioOnly: state.isAudioOnly,
         brollManager,
