@@ -8,5 +8,6 @@ export async function GET() {
     hasGroq: Boolean(process.env.GROQ_API_KEY),
     hasGemini: Boolean(process.env.GEMINI_API_KEY),
     hasClaude: Boolean(process.env.ANTHROPIC_API_KEY),
+    hasPexels: Boolean(process.env.PEXELS_API_KEY),
   });
 }
