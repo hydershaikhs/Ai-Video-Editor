@@ -6,7 +6,7 @@
  * - Clean B-roll cutaways with graceful speaker-preserved fallback when no stock clip is attached
  */
 
-import { computeCenteredCropRect } from './speaker-tracker.js';
+import { computeSourceCropRect } from './speaker-tracker.js';
 
 export class ReelCanvasRenderer {
   constructor(canvas) {
@@ -90,10 +90,13 @@ export class ReelCanvasRenderer {
         if (brightness !== 100) filters.push(`brightness(${brightness}%)`);
         if (contrast !== 100) filters.push(`contrast(${contrast}%)`);
         if (saturation !== 100) filters.push(`saturate(${saturation}%)`);
-        if (dim) filters.push('brightness(0.45) blur(10px)');
         if (filters.length) ctx.filter = filters.join(' ');
         this.drawCenteredSpeakerCrop(ctx, videoEl, 0, 0, W, H, camZoom, cameraState);
         ctx.restore();
+        if (dim) {
+          ctx.fillStyle = 'rgba(5, 7, 11, 0.72)';
+          ctx.fillRect(0, 0, W, H);
+        }
       } else {
         this.drawMinimalPodcastStage(ctx, W, H, camZoom, cameraState.activeSide, accentColor, scale);
       }
@@ -184,8 +187,9 @@ export class ReelCanvasRenderer {
   }
 
   drawCenteredSpeakerCrop(ctx, video, boxX, boxY, boxW, boxH, zoom, cameraState) {
-    const rect = computeCenteredCropRect(video.videoWidth, video.videoHeight, boxW, boxH, cameraState, zoom);
-    ctx.drawImage(video, boxX + rect.dx, boxY + rect.dy, rect.dw, rect.dh);
+    const rect = computeSourceCropRect(video.videoWidth, video.videoHeight, boxW, boxH, cameraState, zoom);
+    ctx.drawImage(video, rect.sx, rect.sy, rect.sw, rect.sh, boxX, boxY, boxW, boxH);
+    return rect;
   }
 
   drawMinimalPodcastStage(ctx, W, H, zoom, activeSide, accentColor, scale) {
@@ -591,16 +595,31 @@ export class ReelCanvasRenderer {
     } = opts;
     if (!words || words.length === 0) return;
 
-    const CHUNK = 4;
-    let activeIdx = words.findIndex((w) => t >= w.start && t <= w.end);
-    if (activeIdx === -1) {
-      activeIdx = words.findIndex((w) => w.end >= t);
-      if (activeIdx === -1) activeIdx = words.length - 1;
+    // Group words strictly into natural spoken phrases (breaking on sentence punctuation or silence gap > 0.38s)
+    const phrases = [];
+    let cur = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      cur.push(w);
+      const next = words[i + 1];
+      const gap = next ? next.start - w.end : 99;
+      if (cur.length >= 4 || /[.?!।,]$/.test(w.word) || gap > 0.38) {
+        phrases.push({
+          start: cur[0].start,
+          end: cur[cur.length - 1].end,
+          words: cur,
+        });
+        cur = [];
+      }
+    }
+    if (cur.length) {
+      phrases.push({ start: cur[0].start, end: cur[cur.length - 1].end, words: cur });
     }
 
-    const groupStart = Math.floor(activeIdx / CHUNK) * CHUNK;
-    const group = words.slice(groupStart, groupStart + CHUNK);
-    if (!group.length) return;
+    // Strict synchronization: show caption ONLY while the active phrase is actually being spoken!
+    const activePhrase = phrases.find((p) => t >= p.start - 0.04 && t <= p.end + 0.14);
+    if (!activePhrase) return;
+    const group = activePhrase.words;
 
     // Detect RTL Urdu Arabic script in current phrase
     const phraseStr = group.map((g) => g.word).join(' ');
