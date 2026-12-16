@@ -217,6 +217,7 @@ function bindDashboardAndWizard() {
     document.getElementById('wizRetryBtn').classList.remove('hidden');
   });
   document.getElementById('wizRetryBtn').addEventListener('click', () => runWizardAnalysis());
+  document.getElementById('wizOpenSettingsBtn').addEventListener('click', () => switchView('settings'));
   document.getElementById('wizToStyleBtn').addEventListener('click', () => showWizardStep(4));
   document.getElementById('wizFinishGenerateBtn').addEventListener('click', async () => {
     await persistActiveProject();
@@ -291,6 +292,7 @@ async function runWizardAnalysis() {
   state.cancelRequested = false;
   showWizardStep(2);
   document.getElementById('wizRetryBtn').classList.add('hidden');
+  document.getElementById('wizOpenSettingsBtn').classList.add('hidden');
 
   const logEl = document.getElementById('wizAnalyzeLog');
   const fillEl = document.getElementById('wizAnalyzeFill');
@@ -310,9 +312,12 @@ async function runWizardAnalysis() {
     let durationSec = segments?.length ? segments[segments.length - 1].end : state.pendingWizardFile?.info?.duration || 0;
 
     if (!segments && state.pendingWizardFile) {
+      if (!state.config.groqKey && state.config.useVercelApi && !state.serverCapabilities.hasGroq) {
+        await detectServerStatus();
+      }
       const useServerGroq = Boolean(state.config.useVercelApi && state.serverCapabilities.hasGroq);
       if (!state.config.groqKey && !useServerGroq) {
-        throw new Error('Groq API key not configured. Add GROQ_API_KEY in Vercel Env or Settings, or import an SRT.');
+        throw new Error('Groq API key not configured. Add GROQ_API_KEY in Vercel Env (then Redeploy) or paste it in Settings.');
       }
 
       updateWiz(10, 'Extracting speech chunks locally...');
@@ -380,6 +385,7 @@ async function runWizardAnalysis() {
   } catch (err) {
     logEl.textContent = `Error: ${err.message}`;
     document.getElementById('wizRetryBtn').classList.remove('hidden');
+    document.getElementById('wizOpenSettingsBtn').classList.remove('hidden');
     setGlobalProgress(0, err.message);
   }
 }
