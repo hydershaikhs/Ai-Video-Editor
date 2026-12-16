@@ -1,88 +1,53 @@
 /**
- * Full-Podcast Tone Analyzer, 5 Unique Viral Clips & Pinterest Template Engine
- * - Analyzes the full 1-3 hour podcast tone before selecting 5 spread-out 20-32s clips
- * - Assigns each clip a distinct Pinterest-inspired layout template & speaker-switch storyboard
+ * Human-Level Podcast Editorial Psychology & Storyboard AI Engine
+ * Trained on high-craft After Effects / Premiere Pro podcast editing (@yoons.work & @kreatize_):
+ * 1. Analyzes the FULL 1-3 hr podcast tone before extracting 5 distinct 20-32s viral clips
+ * 2. Strict Single-Active-Speaker 9:16 Centering (Host OR Guest — never both unless specified)
+ * 3. Script-driven Storyboard deciding exact placement of Speaker Shots, Pexels B-Roll,
+ *    iOS Viewer Mockups, Kinetic Metaphors, Bullet Cutouts & Sound Design SFX
+ * 4. Extracts `emphasisWords[]` so subtitles highlight ONLY meaningful power words
  */
 
 import { formatTimecode, interpolateWords } from './audio-processor.js';
 
-export const PINTEREST_TEMPLATES = [
-  {
-    id: 'active-speaker-cut',
-    name: 'Active Speaker Cut',
-    badge: 'Auto Left ↔ Right',
-    desc: 'Detects & centers whoever is talking in a 2-person 16:9 podcast',
-    cropMode: 'active-speaker',
-    captionStyle: 'editorial-blue',
-    hookStyle: 'editorial-glass',
-  },
-  {
-    id: 'dual-split',
-    name: 'Pinterest Dual Split',
-    badge: 'Top + Bottom',
-    desc: 'Host on top, Guest on bottom with clean center captions on seam',
-    cropMode: 'dual-split',
-    captionStyle: 'shamani-bold',
-    hookStyle: 'clean-white',
-  },
-  {
-    id: 'pip-reaction',
-    name: 'Reaction PiP Cam',
-    badge: 'Main + Corner PiP',
-    desc: 'Main speaker full 9:16 + listening speaker reaction bubble',
-    cropMode: 'pip-reaction',
-    captionStyle: 'editorial-blue',
-    hookStyle: 'editorial-glass',
-  },
-  {
-    id: 'doac-matte',
-    name: 'DOAC Cinema Matte',
-    badge: '16:9 Studio Frame',
-    desc: 'Clean widescreen frame on obsidian matte + gold/blue highlights',
-    cropMode: 'cinema-matte',
-    captionStyle: 'cinema-clean',
-    hookStyle: 'editorial-glass',
-  },
-  {
-    id: 'editorial-kinetic',
-    name: 'Minimalist Editorial',
-    badge: 'Headline + Zoom',
-    desc: 'Sharp editorial title + restrained mid-clip stat callout',
-    cropMode: 'active-speaker',
-    captionStyle: 'minimal-pill',
-    hookStyle: 'clean-white',
-  },
+export const VISUAL_MODES = [
+  { id: 'speaker-only', label: 'Speaker Center Shot', desc: 'Clean single-speaker 9:16 crop (medium or tight close-up)' },
+  { id: 'broll-cutaway', label: 'Pexels B-Roll Cutaway', desc: 'Contextual portrait video/image B-roll matching the script' },
+  { id: 'ios-viewer', label: 'iOS Viewer Frame (@kreatize)', desc: 'Minimal iPhone Photos wrapper + serif keyword accent' },
+  { id: 'ae-metaphor', label: 'AE Kinetic Metaphor (@yoons)', desc: 'Curved path / milestone motion graphic sequence' },
+  { id: 'speaker-bullets', label: 'Masked Speaker + Bullets', desc: 'Circular speaker cutout + 3 animated takeaway bullets' },
 ];
 
-export const VIRAL_STORYBOARD_PROMPT = `You are an elite short-form podcast director & retention editor.
-Analyze the ENTIRE 1-to-3 hour podcast transcript carefully:
-1. First understand the overall PODCAST TONE (e.g., intense founder storytelling, candid comedy, contrarian debate, practical masterclass).
-2. Spread your picks across the ENTIRE timeline (beginning, middle, climax, late insights) — NEVER pick all clips from the first 10 minutes.
-3. Extract EXACTLY 5 unique, standalone 20-to-32-second Reels that feel genuinely viral for Instagram, Facebook, and TikTok.
-4. Plan multi-speaker framing for 2-person YouTube 16:9 podcasts: mark which beat focuses on Host (Left), Guest (Right), or Auto-Track.
-5. Keep motion graphics RESTRAINED (max 1-2 intentional graphic beats per clip) and pair every cut with transition & SFX design.
+export const VIRAL_STORYBOARD_PROMPT = `You are a world-class After Effects & Premiere Pro podcast reel editor (trained on @yoons.work, @kreatize_, Devin Jatho, and Diary of a CEO).
+Read the ENTIRE 1-to-3 hour podcast transcript carefully:
+1. Understand the overall PODCAST TONE and audience psychology.
+2. Spread picks across the WHOLE episode (early, mid, climax, late insights) — NEVER cluster all clips at the beginning.
+3. Extract EXACTLY 5 unique, standalone 20-to-32-second Reels with real viral potential for Instagram Reels, Facebook Reels, and TikTok.
+4. SINGLE-SPEAKER 9:16 RULE: On talking-head beats, show ONLY the person speaking centered in 9:16 (alternate "host-left" vs "guest-right" vs "auto", with "medium" chest-up or "tight" close-up).
+5. RESTRAINED VISUAL PSYCHOLOGY: DO NOT put motion graphics on the whole video! Place 1 Pexels B-roll cutaway OR 1 After-Effects style cutaway ONLY where the script genuinely calls for a visual metaphor or takeaway, keeping the rest clean speaker delivery.
+6. SUBTITLE EMPHASIS: List 4-8 "emphasisWords" from the clip's script that deserve color/serif/hollow emphasis.
 
 Return STRICT JSON ONLY (no markdown fences):
 {
   "podcastTone": {
-    "tone": "Candid Storytelling & Contrarian Advice",
-    "pacing": "Fast conversational back-and-forth",
-    "summary": "1-sentence summary of the full podcast's core theme and audience appeal"
+    "tone": "Candid Storytelling & Contrarian Strategy",
+    "pacing": "High-retention conversational rhythm",
+    "summary": "1-sentence summary of the full episode's tone and viral angle"
   },
   "reels": [
     {
       "id": "reel-1",
-      "title": "Punchy Viral Title (4-7 words)",
+      "title": "Punchy Editorial Title (4-7 words)",
       "hookOverlay": "CLEAN 2-LINE HOOK (MAX 7 WORDS)",
-      "category": "Curiosity Hook | Problem Solver | Humor / Laugh | Contrarian Truth | Emotional Peak",
-      "templateId": "active-speaker-cut | dual-split | pip-reaction | doac-matte | editorial-kinetic",
-      "problemSolved": "Specific real-life problem or curiosity this 25s clip solves",
-      "whySelected": "Why this clip stands out across the full 2-3 hr episode",
+      "category": "Curiosity Hook | Problem Solver | Humor / Laugh | Contrarian Truth",
+      "problemSolved": "Specific problem or mindset shift this 25s clip solves",
+      "whySelected": "Why this clip stands out across the full episode",
       "viralScore": 96,
       "startSec": 420.0,
-      "endSec": 446.5,
+      "endSec": 446.0,
+      "emphasisWords": ["problem", "invisible", "million", "secret", "focus"],
       "seo": {
-        "reelTitle": "SEO Reel Title",
+        "reelTitle": "SEO Viral Reel Title",
         "caption": "Engaging IG/FB/TikTok caption with question CTA",
         "hashtags": "#podcastclips #mindset #reels #viral #podcast"
       },
@@ -90,62 +55,66 @@ Return STRICT JSON ONLY (no markdown fences):
         {
           "label": "HOOK",
           "startOffset": 0,
-          "endOffset": 3.0,
+          "endOffset": 3.5,
+          "visualMode": "speaker-only",
           "speakerFocus": "auto",
-          "cameraMotion": "punch-in",
+          "cropTightness": "tight",
           "transition": "hard-cut",
-          "showGraphic": true,
-          "graphicType": "hook-headline",
-          "graphicText": "WHY MOST FAIL EARLY",
           "sfx": "subtle-whoosh",
-          "what": "Opener headline + tight active-speaker center punch-in",
-          "how": "Auto-centers active speaker at 108% scale; title fades cleanly at 2.8s",
-          "why": "Grabs attention immediately with zero visual clutter"
+          "brollQuery": "",
+          "displayKeyword": "",
+          "bullets": [],
+          "what": "Tight single-speaker close-up centered on active speaker",
+          "how": "Starts mid-thought with clean editorial sans-serif opener",
+          "why": "Builds immediate human eye-contact without AI clutter"
         },
         {
-          "label": "REACTION / SWITCH",
-          "startOffset": 3.0,
-          "endOffset": 11.5,
-          "speakerFocus": "guest-right",
-          "cameraMotion": "clean-cut",
-          "transition": "whip-pan",
-          "showGraphic": false,
-          "graphicType": "none",
-          "graphicText": "",
-          "sfx": "soft-pop",
-          "what": "Cuts cleanly to second speaker centered in 9:16",
-          "how": "Smooth horizontal pan onto guest + crisp lower-third subtitles",
-          "why": "Creates real 2-camera podcast energy from a single wide YouTube video"
-        },
-        {
-          "label": "KEY BEAT",
-          "startOffset": 11.5,
-          "endOffset": 19.0,
-          "speakerFocus": "host-left",
-          "cameraMotion": "slow-zoom",
-          "transition": "smooth-zoom",
-          "showGraphic": true,
-          "graphicType": "editorial-stat",
-          "graphicText": "1 MINDSET SHIFT",
-          "sfx": "riser",
-          "what": "Returns to host + single minimal editorial insight pill",
-          "how": "1px blue-bordered glass pill appears for 2.6s then exits",
-          "why": "Attention reset right before the final payoff"
-        },
-        {
-          "label": "PAYOFF",
-          "startOffset": 19.0,
-          "endOffset": 26.5,
+          "label": "CONTEXT B-ROLL",
+          "startOffset": 3.5,
+          "endOffset": 9.0,
+          "visualMode": "broll-cutaway",
           "speakerFocus": "auto",
-          "cameraMotion": "punch-in",
-          "transition": "flash-cut",
-          "showGraphic": false,
-          "graphicType": "none",
-          "graphicText": "",
+          "cropTightness": "medium",
+          "transition": "whip-pan",
+          "sfx": "camera-shutter",
+          "brollQuery": "person working late night dark office",
+          "displayKeyword": "Focus",
+          "bullets": [],
+          "what": "Moody Pexels B-roll illustrating the spoken scenario",
+          "how": "2.5-5s portrait B-roll cutaway with subtle zoom & crisp subtitles",
+          "why": "Visualizes the story so viewer stays hooked past the 4-second drop"
+        },
+        {
+          "label": "AE KEY BEAT",
+          "startOffset": 9.0,
+          "endOffset": 17.5,
+          "visualMode": "ae-metaphor",
+          "speakerFocus": "guest-right",
+          "cropTightness": "medium",
+          "transition": "smooth-zoom",
+          "sfx": "riser",
+          "brollQuery": "",
+          "displayKeyword": "Big Picture",
+          "bullets": ["Cut distraction", "Master 1 skill", "Compound daily"],
+          "what": "Clean After-Effects kinetic sequence illustrating the core concept",
+          "how": "Curved milestone path / animated takeaway beat with RGB micro-split",
+          "why": "Resets attention with craft-level motion design instead of generic popups"
+        },
+        {
+          "label": "PAYOFF CLOSE",
+          "startOffset": 17.5,
+          "endOffset": 26.0,
+          "visualMode": "speaker-only",
+          "speakerFocus": "host-left",
+          "cropTightness": "tight",
+          "transition": "hard-cut",
           "sfx": "impact-hit",
-          "what": "Final punchline / laugh / viral takeaway",
-          "how": "Low-end impact hit + tight 109% push-in on final sentence",
-          "why": "Drives shares, saves, and repeat views"
+          "brollQuery": "",
+          "displayKeyword": "",
+          "bullets": [],
+          "what": "Returns to tight single-speaker close-up on the final punchline",
+          "how": "Clean cut + subtle bass hit on payoff line with emphasized word highlight",
+          "why": "Delivers an emotional/curious finish that drives saves & shares"
         }
       ]
     }
@@ -244,7 +213,6 @@ export async function analyzePodcastForViralReels({
   apiKey,
   useVercelApi,
   durationSec,
-  preferredTemplate = 'auto-unique',
   onProgress = () => {},
 }) {
   if (!segments || segments.length === 0) {
@@ -252,14 +220,14 @@ export async function analyzePodcastForViralReels({
   }
 
   if (provider === 'local' || (!apiKey && !useVercelApi)) {
-    onProgress(55, 'Understanding full podcast tone & curating 5 unique 20–30s viral angles...');
-    const result = runLocalCuriosityAnalyzer(segments, durationSec, preferredTemplate);
-    onProgress(100, `Curated ${result.reels.length} unique reels across the full episode.`);
+    onProgress(55, 'Analyzing full episode psychology, single-speaker cuts & script storyboards...');
+    const result = runLocalCuriosityAnalyzer(segments, durationSec);
+    onProgress(100, `Curated ${result.reels.length} unique edited clips.`);
     return result;
   }
 
   const compactTranscript = buildCompactTranscript(segments);
-  onProgress(30, `Deep-analyzing full podcast tone & viral arcs with ${provider.toUpperCase()}...`);
+  onProgress(30, `Analyzing full podcast psychology & storyboarding 5 unique clips (${provider.toUpperCase()})...`);
   let rawJsonText = '';
 
   if (useVercelApi) {
@@ -271,19 +239,6 @@ export async function analyzePodcastForViralReels({
     if (!res.ok) throw new Error(`Server analysis failed: ${(await res.text()).slice(0, 180)}`);
     const payload = await res.json();
     rawJsonText = typeof payload.result === 'string' ? payload.result : JSON.stringify(payload);
-  } else if (provider === 'gemini') {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: `${VIRAL_STORYBOARD_PROMPT}\n\nTRANSCRIPT:\n${compactTranscript}` }] }],
-        generationConfig: { temperature: 0.5, responseMimeType: 'application/json' },
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini error: ${(await res.text()).slice(0, 180)}`);
-    const data = await res.json();
-    rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   } else if (provider === 'groq') {
     const callGroq = async (model) =>
       fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -301,12 +256,23 @@ export async function analyzePodcastForViralReels({
       });
 
     let res = await callGroq('openai/gpt-oss-120b');
-    if (!res.ok) {
-      res = await callGroq('llama-3.3-70b-versatile');
-    }
+    if (!res.ok) res = await callGroq('llama-3.3-70b-versatile');
     if (!res.ok) throw new Error(`Groq error: ${(await res.text()).slice(0, 180)}`);
     const data = await res.json();
     rawJsonText = data?.choices?.[0]?.message?.content || '';
+  } else if (provider === 'gemini') {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: `${VIRAL_STORYBOARD_PROMPT}\n\nTRANSCRIPT:\n${compactTranscript}` }] }],
+        generationConfig: { temperature: 0.5, responseMimeType: 'application/json' },
+      }),
+    });
+    if (!res.ok) throw new Error(`Gemini error: ${(await res.text()).slice(0, 180)}`);
+    const data = await res.json();
+    rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   } else if (provider === 'claude') {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -327,10 +293,10 @@ export async function analyzePodcastForViralReels({
     rawJsonText = data?.content?.[0]?.text || '';
   }
 
-  onProgress(85, 'Applying unique Pinterest templates, speaker switching & SFX...');
+  onProgress(85, 'Building script-synced subtitles, B-roll cues & AE beats...');
   const parsed = parseAiPayload(rawJsonText);
-  const reels = hydrateReelsWithWords(parsed.reels, segments, preferredTemplate);
-  onProgress(100, `Ready! ${reels.length} unique clips curated.`);
+  const reels = hydrateReelsWithWords(parsed.reels, segments);
+  onProgress(100, `Ready! ${reels.length} editorial clips built.`);
   return { podcastTone: parsed.podcastTone, reels };
 }
 
@@ -345,8 +311,8 @@ function parseAiPayload(rawText) {
   return {
     podcastTone: obj.podcastTone || {
       tone: 'High-Retention Conversational Podcast',
-      pacing: 'Dynamic 2-Speaker Dialogue',
-      summary: 'Curated 5 distinct 20–30s arcs across the full episode.',
+      pacing: 'Editorial 1-Speaker Active Cuts',
+      summary: '5 distinct 20–32s stories extracted across the full episode.',
     },
     reels: obj.reels.slice(0, 5),
   };
@@ -370,55 +336,62 @@ export function extractWordsForRange(segments, startSec, endSec) {
   return words;
 }
 
-export function hydrateReelsWithWords(reels, segments, preferredTemplate = 'auto-unique') {
+export function detectEmphasisWords(words = [], explicitList = []) {
+  const set = new Set((explicitList || []).map((w) => w.toLowerCase().replace(/[^\w]/g, '')).filter(Boolean));
+  if (set.size === 0) {
+    const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|viral|mindset|goal|succeed|nothing|everything|first|only|why)$/i;
+    for (const w of words) {
+      const clean = w.word.toLowerCase().replace(/[^\w]/g, '');
+      if (powerRegex.test(clean) || clean.length >= 8) {
+        set.add(clean);
+      }
+    }
+  }
+  return Array.from(set).slice(0, 10);
+}
+
+export function hydrateReelsWithWords(reels, segments) {
   return reels.slice(0, 5).map((reel, idx) => {
     const startSec = Math.max(0, Number(reel.startSec) || 0);
-    const rawEnd = Number(reel.endSec) || startSec + 26;
+    const rawEnd = Number(reel.endSec) || startSec + 25;
     const endSec = Math.max(startSec + 16, Math.min(startSec + 34, rawEnd));
     const duration = endSec - startSec;
     const words = extractWordsForRange(segments, startSec, endSec);
-
-    // Ensure every clip gets a unique Pinterest template when set to 'auto-unique'
-    const fallbackTpl = PINTEREST_TEMPLATES[idx % PINTEREST_TEMPLATES.length];
-    const tplId =
-      preferredTemplate && preferredTemplate !== 'auto-unique'
-        ? preferredTemplate
-        : reel.templateId && PINTEREST_TEMPLATES.some((t) => t.id === reel.templateId)
-        ? reel.templateId
-        : fallbackTpl.id;
-    const tpl = PINTEREST_TEMPLATES.find((t) => t.id === tplId) || fallbackTpl;
+    const emphasisWords = detectEmphasisWords(words, reel.emphasisWords);
 
     const scenes =
       Array.isArray(reel.scenes) && reel.scenes.length > 0
         ? reel.scenes.map((s, sIdx) => ({
             ...s,
+            visualMode: s.visualMode || 'speaker-only',
             speakerFocus: s.speakerFocus || (sIdx % 2 === 0 ? 'auto' : sIdx === 1 ? 'guest-right' : 'host-left'),
-            transition: s.transition || (sIdx === 0 ? 'hard-cut' : sIdx === 1 ? 'whip-pan' : 'smooth-zoom'),
-            showGraphic: s.showGraphic !== undefined ? Boolean(s.showGraphic) : s.graphicType !== 'none',
+            cropTightness: s.cropTightness || (sIdx === 0 || sIdx === 3 ? 'tight' : 'medium'),
+            transition: s.transition || (sIdx === 0 ? 'hard-cut' : 'whip-pan'),
+            brollQuery: s.brollQuery || '',
+            displayKeyword: s.displayKeyword || '',
+            bullets: Array.isArray(s.bullets) ? s.bullets : [],
           }))
-        : buildEditorialStoryboard(duration, reel.hookOverlay || reel.title, reel.category || 'Curiosity Hook');
+        : buildEditorialStoryboard(duration, reel.hookOverlay || reel.title, reel.category || 'Curiosity Hook', idx);
 
     return {
       id: reel.id || `reel-${idx + 1}`,
       title: reel.title || `Podcast Clip #${idx + 1}`,
       hookOverlay: (reel.hookOverlay || reel.title || 'THE TRUTH NOBODY SAYS').toUpperCase(),
       category: reel.category || 'Curiosity Hook',
-      templateId: tpl.id,
-      cropMode: tpl.cropMode,
-      captionStyle: tpl.captionStyle,
-      hookStyle: tpl.hookStyle,
+      emphasisWords,
       accentColor: '#3B82F6',
+      highlightColor: '#38BDF8',
       hostLeftPan: -56,
       guestRightPan: 56,
-      problemSolved: reel.problemSolved || 'Delivers a sharp, practical perspective shift in under 30 seconds.',
-      whySelected: reel.whySelected || 'Selected from across the full episode for strong hook and retention payoff.',
-      viralScore: Math.min(99, Math.max(84, Number(reel.viralScore) || 95 - idx)),
+      problemSolved: reel.problemSolved || 'Solves a real mindset or practical problem in 25 seconds.',
+      whySelected: reel.whySelected || 'Selected across the full podcast timeline for strong narrative payoff.',
+      viralScore: Math.min(99, Math.max(85, Number(reel.viralScore) || 96 - idx)),
       startSec,
       endSec,
       duration,
       seo: reel.seo || {
-        reelTitle: `${reel.title} | Podcast Clip`,
-        caption: `${reel.hookOverlay}\n\nSave this 25-second breakdown & comment your thoughts below 👇`,
+        reelTitle: `${reel.title} | Podcast Breakdown`,
+        caption: `${reel.hookOverlay}\n\nSave this & share with someone who needs to hear it 👇`,
         hashtags: '#podcastclips #mindset #growth #reelsinstagram #viralreels',
       },
       scenes,
@@ -428,89 +401,101 @@ export function hydrateReelsWithWords(reels, segments, preferredTemplate = 'auto
   });
 }
 
-export function buildEditorialStoryboard(duration, hookText, category) {
-  const b1 = Number(Math.min(3.0, duration * 0.14).toFixed(1));
+export function buildEditorialStoryboard(duration, hookText, category, variantIdx = 0) {
+  const b1 = Number(Math.min(4.0, duration * 0.16).toFixed(1));
   const b2 = Number((duration * 0.44).toFixed(1));
   const b3 = Number((duration * 0.74).toFixed(1));
   const end = Number(duration.toFixed(1));
 
+  // Vary the mid-clip craft sequence per reel so all 5 clips feel distinct & bespoke!
+  const midModes = ['ae-metaphor', 'broll-cutaway', 'ios-viewer', 'speaker-bullets', 'broll-cutaway'];
+  const midMode = midModes[variantIdx % midModes.length];
+
+  const brollQueries = [
+    'person working late night laptop',
+    'city street night silhouette walking',
+    'entrepreneur studio desk coffee',
+    'creative studio editing desk',
+    'sunrise city skyline cinematic',
+  ];
+
   return [
     {
-      label: 'HOOK',
+      label: 'HOOK (SPEAKER)',
       startOffset: 0,
       endOffset: b1,
+      visualMode: 'speaker-only',
       speakerFocus: 'host-left',
-      cameraMotion: 'punch-in',
+      cropTightness: 'tight',
       transition: 'hard-cut',
-      showGraphic: true,
-      graphicType: 'hook-headline',
-      graphicText: hookText.split(/\s+/).slice(0, 6).join(' '),
       sfx: 'subtle-whoosh',
-      what: 'Host centered in 9:16 + clean 2-line hook title + 108% punch-in',
-      how: 'Auto-crops left speaker to center; hook fades smoothly at 2.8s',
-      why: 'Stops scroll instantly without AI neon clutter',
+      brollQuery: '',
+      displayKeyword: '',
+      bullets: [],
+      what: 'Tight single-speaker close-up centered on Host + clean editorial opener',
+      how: 'Auto-crops left speaker to dead-center 9:16; no listener distraction',
+      why: 'Immediate eye contact + sharp curiosity statement stops the scroll',
     },
     {
-      label: 'SPEAKER SWITCH',
+      label: 'VISUAL B-ROLL / CONTEXT',
       startOffset: b1,
       endOffset: b2,
+      visualMode: midMode === 'broll-cutaway' ? 'broll-cutaway' : 'ios-viewer',
       speakerFocus: 'guest-right',
-      cameraMotion: 'clean-cut',
+      cropTightness: 'medium',
       transition: 'whip-pan',
-      showGraphic: false,
-      graphicType: 'none',
-      graphicText: '',
-      sfx: 'soft-pop',
-      what: 'Whip-pan / cut to second speaker centered in 9:16',
-      how: 'Pans cleanly onto right speaker with crisp lower-third captions',
-      why: 'Gives dynamic 2-camera podcast rhythm from one YouTube video',
+      sfx: 'camera-shutter',
+      brollQuery: brollQueries[variantIdx % brollQueries.length],
+      displayKeyword: category === 'Humor / Laugh' ? 'Plot Twist' : 'Big Picture',
+      bullets: [],
+      what: midMode === 'broll-cutaway' ? 'Pexels portrait B-roll cutaway matching spoken story' : 'iOS viewer wrapper + guest reaction centered cleanly',
+      how: 'Transitions cleanly into contextual visual for ~5s with editorial subtitles',
+      why: 'Resets viewer visual attention right before the 4-second drop-off point',
     },
     {
-      label: 'KEY INSIGHT',
+      label: 'AE MOTION / TAKEAWAY',
       startOffset: b2,
       endOffset: b3,
+      visualMode: midMode === 'speaker-bullets' ? 'speaker-bullets' : 'ae-metaphor',
       speakerFocus: 'auto',
-      cameraMotion: 'slow-zoom',
+      cropTightness: 'medium',
       transition: 'smooth-zoom',
-      showGraphic: true,
-      graphicType: 'editorial-stat',
-      graphicText: category === 'Humor / Laugh' ? 'WAIT FOR THIS...' : 'CORE TAKEAWAY',
       sfx: 'riser',
-      what: 'Auto active-speaker tracking + single restrained blue glass callout',
-      how: 'Shows 1 clean key-point badge for 2.6s then exits cleanly',
-      why: 'Resets attention mid-reel without covering the speaker face',
+      brollQuery: '',
+      displayKeyword: hookText.split(/\s+/).slice(0, 2).join(' ') || 'Succeed',
+      bullets: ['Stop guessing early', 'Focus on 1 bottleneck', 'Play the long game'],
+      what: midMode === 'speaker-bullets' ? 'Masked speaker cutout + 3 animated takeaway bullets' : 'After-Effects style 3D milestone path / kinetic metaphor',
+      how: 'Clean high-contrast typography + subtle RGB micro-split without AI clutter',
+      why: 'Turns abstract advice into a memorable visual anchor people save & share',
     },
     {
-      label: 'PAYOFF',
+      label: 'PAYOFF CLOSE',
       startOffset: b3,
       endOffset: end,
+      visualMode: 'speaker-only',
       speakerFocus: 'auto',
-      cameraMotion: 'punch-in',
-      transition: 'flash-cut',
-      showGraphic: false,
-      graphicType: 'none',
-      graphicText: '',
+      cropTightness: 'tight',
+      transition: 'hard-cut',
       sfx: 'impact-hit',
-      what: 'Final punchline / solution + subtle bass impact hit',
-      how: 'Smooth 1.00 -> 1.09 push-in ending cleanly on final sentence',
-      why: 'Leaves a memorable punchline that boosts shares and saves',
+      brollQuery: '',
+      displayKeyword: '',
+      bullets: [],
+      what: 'Tight centered close-up on the active speaker delivering the final punchline',
+      how: 'Low-end impact hit + emphasized power-word highlight in subtitles',
+      why: 'Clean human emotional finish drives replays and comments',
     },
   ];
 }
 
-/**
- * Local Zero-API Full-Episode Tone & Multi-Zone 5-Clip Analyzer.
- * Divides the podcast into 5 timeline zones so clips come from the WHOLE episode, not just the start!
- */
-export function runLocalCuriosityAnalyzer(segments, totalDuration = 0, preferredTemplate = 'auto-unique') {
+export function runLocalCuriosityAnalyzer(segments, totalDuration = 0) {
   const fullText = segments.map((s) => s.text).join(' ');
   const tone = detectPodcastTone(fullText);
 
   const patterns = [
-    { re: /\b(secret|nobody tells|truth is|actually|mistake|wrong|stop|never|lie|myth)\b/i, weight: 24, category: 'Contrarian Truth', problem: 'Breaks a widespread misconception with a sharp counter-intuitive truth.' },
-    { re: /\b(how to|fix|solve|problem|struggling|stuck|reason why|rule|step|framework|money|focus|career)\b/i, weight: 21, category: 'Problem Solver', problem: 'Solves a real everyday pain point with a clear 25-second takeaway.' },
-    { re: /\b(funny|laugh|crazy|insane|literally|bro|hilarious|accidentally|embarrassing|ego|haha)\b/i, weight: 20, category: 'Humor / Laugh', problem: 'High-relatability funny story engineered for comments & friend tags.' },
-    { re: /\b(wait|imagine|what if|why do|have you ever|listen|99%|90%|million|crore|lakh)\b|\?/i, weight: 18, category: 'Curiosity Hook', problem: 'Creates an irresistible curiosity loop right from word one.' },
+    { re: /\b(secret|nobody tells|truth is|actually|mistake|wrong|stop|never|lie|myth)\b/i, weight: 24, category: 'Contrarian Truth', problem: 'Exposes a counter-intuitive truth that challenges common beliefs.' },
+    { re: /\b(how to|fix|solve|problem|struggling|stuck|reason why|rule|step|framework|money|focus|career)\b/i, weight: 21, category: 'Problem Solver', problem: 'Gives a clear 25-second solution to a real audience bottleneck.' },
+    { re: /\b(funny|laugh|crazy|insane|literally|bro|hilarious|accidentally|embarrassing|ego|haha)\b/i, weight: 20, category: 'Humor / Laugh', problem: 'Relatable comedic story engineered for friend tags and shares.' },
+    { re: /\b(wait|imagine|what if|why do|have you ever|listen|99%|90%|million|crore|lakh)\b|\?/i, weight: 18, category: 'Curiosity Hook', problem: 'Opens a strong curiosity loop right from the first sentence.' },
   ];
 
   const maxTime = totalDuration || segments[segments.length - 1]?.end || 3600;
@@ -529,17 +514,14 @@ export function runLocalCuriosityAnalyzer(segments, totalDuration = 0, preferred
       const startSec = zoneSegs[i].start;
       const globalIdx = segments.indexOf(zoneSegs[i]);
       let endIdx = globalIdx;
-      while (endIdx + 1 < segments.length && segments[endIdx + 1].end - startSec <= 28) {
-        endIdx++;
-      }
+      while (endIdx + 1 < segments.length && segments[endIdx + 1].end - startSec <= 27) endIdx++;
       const endSec = Math.min(startSec + 30, Math.max(startSec + 20, segments[endIdx].end));
       const windowText = segments.slice(globalIdx, endIdx + 1).map((s) => s.text).join(' ');
       const firstSentence = zoneSegs[i].text;
 
       let score = 76;
       let cat = 'Curiosity Hook';
-      let prob = 'Captures a strong standalone insight from this chapter of the podcast.';
-
+      let prob = 'Strong standalone highlight extracted from this episode chapter.';
       for (const p of patterns) {
         if (p.re.test(firstSentence)) {
           score += p.weight;
@@ -549,18 +531,13 @@ export function runLocalCuriosityAnalyzer(segments, totalDuration = 0, preferred
           score += Math.round(p.weight * 0.55);
         }
       }
-
       if (!best || score > best.score) {
-        best = { startSec, endSec, score: Math.min(98, score), category: cat, problemSolved: prob, firstSentence };
+        best = { startSec, endSec, score: Math.min(98, score), category: cat, problemSolved: prob, firstSentence, windowText };
       }
     }
-
-    if (best && !picked.some((p) => Math.abs(p.startSec - best.startSec) < 8)) {
-      picked.push(best);
-    }
+    if (best && !picked.some((p) => Math.abs(p.startSec - best.startSec) < 8)) picked.push(best);
   }
 
-  // Ensure 5 clips even if segments are sparse
   for (let i = 0; i < segments.length && picked.length < 5; i++) {
     const s = segments[i];
     if (!picked.some((p) => Math.abs(p.startSec - s.start) < 8)) {
@@ -571,59 +548,57 @@ export function runLocalCuriosityAnalyzer(segments, totalDuration = 0, preferred
         category: 'Curiosity Hook',
         problemSolved: 'Standalone curiosity & retention highlight.',
         firstSentence: s.text,
+        windowText: s.text,
       });
     }
   }
 
   const rawReels = picked.slice(0, 5).map((c, idx) => {
     const words = c.firstSentence.replace(/[^\w\s?']/g, '').split(/\s+/).filter(Boolean);
-    const title = words.slice(0, 6).join(' ') || `Episode Highlight #${idx + 1}`;
+    const title = words.slice(0, 6).join(' ') || `Episode Clip #${idx + 1}`;
     const hookOverlay = words.slice(0, 7).join(' ').toUpperCase() || 'NOBODY TALKS ABOUT THIS';
-    const tpl = PINTEREST_TEMPLATES[idx % PINTEREST_TEMPLATES.length];
+    const dur = c.endSec - c.startSec;
 
     return {
       id: `reel-${idx + 1}`,
       title,
       hookOverlay,
       category: c.category,
-      templateId: tpl.id,
       problemSolved: c.problemSolved,
-      whySelected: `Extracted from timeline zone #${idx + 1} (${formatTimecode(c.startSec)}) matching podcast tone "${tone.tone}".`,
+      whySelected: `Chapter #${idx + 1} (${formatTimecode(c.startSec)}) — matches "${tone.tone}" with bespoke AE pacing.`,
       viralScore: c.score,
       startSec: Number(c.startSec.toFixed(2)),
       endSec: Number(c.endSec.toFixed(2)),
+      scenes: buildEditorialStoryboard(dur, hookOverlay, c.category, idx),
       seo: {
-        reelTitle: `${title} | Podcast Insight`,
-        caption: `${c.firstSentence.slice(0, 115)}...\n\nSave this & tag a friend who needs to hear it! 👇`,
-        hashtags: '#podcastclips #reels #mindset #growth #rajshamani #viralreels',
+        reelTitle: `${title} | Podcast Clip`,
+        caption: `${c.firstSentence.slice(0, 115)}...\n\nSave this & tag someone who needs to see it 👇`,
+        hashtags: '#podcastclips #reels #mindset #growth #viralreels',
       },
     };
   });
 
-  return {
-    podcastTone: tone,
-    reels: hydrateReelsWithWords(rawReels, segments, preferredTemplate),
-  };
+  return { podcastTone: tone, reels: hydrateReelsWithWords(rawReels, segments) };
 }
 
 function detectPodcastTone(fullText) {
   if (/\b(funny|laugh|haha|bro|crazy|ego|comedy|joke)\b/i.test(fullText) && /\b(business|money|views|growth|secret)\b/i.test(fullText)) {
     return {
       tone: 'Candid Storytelling, Humor & Practical Growth',
-      pacing: 'High-energy conversational switch between Host & Guest',
-      summary: 'Blends relatable humor with sharp creator/business truths — ideal for split-screen reactions & active speaker punch-ins.',
+      pacing: 'Active 1-Speaker Close-Ups + AE Metaphors',
+      summary: 'Blends relatable humor with sharp lessons — uses tight speaker centering, Pexels cutaways & clean takeaway bullets.',
     };
   }
   if (/\b(money|startup|business|revenue|career|invest|market|sales)\b/i.test(fullText)) {
     return {
       tone: 'Tactical Business & Mindset Masterclass',
-      pacing: 'Crisp insight-driven Q&A',
-      summary: 'High-authority tactical breakdown — works best with clean DOAC mattes, active speaker zoom cuts & restrained stat callouts.',
+      pacing: 'Tight Documentary Cuts + B-Roll',
+      summary: 'High-authority practical insights — pairs tight speaker close-ups with contextual B-roll and clean serif typography.',
     };
   }
   return {
     tone: 'Deep Conversational Podcast & Curiosity Hooks',
-    pacing: 'Natural 2-person podcast dialogue',
+    pacing: 'Single-Speaker Focused Storytelling',
     summary: 'Balanced mix of curiosity gaps, problem-solving insights, and authentic emotional moments.',
   };
 }
