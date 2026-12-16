@@ -44,11 +44,15 @@ export class ReelCanvasRenderer {
     const scale = W / 1080;
 
     const {
-      accentColor = reel.accentColor || '#3B82F6',
+      accentColor = reel.accentColor || '#2563EB',
       highlightColor = reel.highlightColor || '#38BDF8',
+      fontFamily = reel.fontFamily || 'Plus Jakarta Sans',
       fontSize = 60,
       enableZoom = true,
       enableProgressBar = true,
+      brightness = reel.colorGrade?.brightness ?? 100,
+      contrast = reel.colorGrade?.contrast ?? 100,
+      saturation = reel.colorGrade?.saturation ?? 100,
     } = settings;
 
     const activeScene = this.getActiveScene(reel.scenes, clipTimeSec);
@@ -75,7 +79,12 @@ export class ReelCanvasRenderer {
       this.drawMaskedSpeakerBullets(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, baseZoom, sceneProgress, activeScene, accentColor, highlightColor, scale);
     } else {
       if (hasVideoFrame) {
+        ctx.save();
+        if (brightness !== 100 || contrast !== 100 || saturation !== 100) {
+          ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`;
+        }
         this.drawCenteredSpeakerCrop(ctx, videoEl, 0, 0, W, H, baseZoom, activePanX);
+        ctx.restore();
       } else {
         this.drawDemoSingleSpeaker(ctx, W, H, baseZoom, activeSide, accentColor, scale);
       }
@@ -116,7 +125,8 @@ export class ReelCanvasRenderer {
       clipTimeSec,
       highlightColor,
       fontSize * scale,
-      scale
+      scale,
+      fontFamily
     );
 
     if (showSafeZones) {
@@ -438,7 +448,7 @@ export class ReelCanvasRenderer {
     ctx.restore();
   }
 
-  drawEditorialSubtitles(ctx, W, captionY, words = [], emphasisWords = [], t, highlightColor, fontSize, scale) {
+  drawEditorialSubtitles(ctx, W, captionY, words = [], emphasisWords = [], t, highlightColor, fontSize, scale, fontFamily = 'Plus Jakarta Sans') {
     if (!words || words.length === 0) return;
 
     const CHUNK = 3;
@@ -462,7 +472,7 @@ export class ReelCanvasRenderer {
       const wFontSize = isImportant ? fontSize * 1.16 : fontSize;
       ctx.font = isImportant
         ? `italic 700 ${Math.round(wFontSize)}px Georgia, serif`
-        : `700 ${Math.round(wFontSize)}px "Plus Jakarta Sans", sans-serif`;
+        : `700 ${Math.round(wFontSize)}px "${fontFamily}", sans-serif`;
       return { txt: item.word, w: ctx.measureText(item.word).width, wFontSize, isImportant, isActive };
     });
 
@@ -476,7 +486,7 @@ export class ReelCanvasRenderer {
     for (const box of boxes) {
       ctx.font = box.isImportant
         ? `italic 700 ${Math.round(box.wFontSize)}px Georgia, serif`
-        : `700 ${Math.round(box.wFontSize)}px "Plus Jakarta Sans", sans-serif`;
+        : `700 ${Math.round(box.wFontSize)}px "${fontFamily}", sans-serif`;
 
       ctx.save();
       ctx.lineWidth = 7 * scale;
