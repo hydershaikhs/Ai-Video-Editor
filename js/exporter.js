@@ -1,10 +1,12 @@
 /**
- * Zero-Watermark 9:16 Reel Exporter, SRT Generator & Editorial Storyboard Sheet
+ * Zero-Watermark 9:16 Reel Exporter with Active-Speaker Tracking + Cinema Sound Effects
  */
 
 import { formatSrtTime, formatTimecode } from './audio-processor.js';
 import { ReelCanvasRenderer } from './canvas-renderer.js';
 import { createDemoAudioStream } from './demo-podcast.js';
+import { CinemaSoundEngine } from './sound-design.js';
+import { ActiveSpeakerTracker } from './speaker-tracker.js';
 
 export function pickBestMimeType() {
   const candidates = [
@@ -31,16 +33,24 @@ export async function exportReelVideo({
   const renderer = new ReelCanvasRenderer(offCanvas);
   renderer.setResolution(resolution.width, resolution.height);
 
+  const tracker = new ActiveSpeakerTracker();
+  tracker.reset(reel.hostLeftPan ?? -56);
+  const sfxEngine = new CinemaSoundEngine();
+
   const mimeType = pickBestMimeType();
   const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-  const fps = 30;
-  const videoStream = offCanvas.captureStream(fps);
+  const videoStream = offCanvas.captureStream(30);
 
   let mediaEl = null;
   let audioCtx = null;
   let demoAudio = null;
+  let audioDest = null;
   const combinedStream = new MediaStream();
   videoStream.getVideoTracks().forEach((t) => combinedStream.addTrack(t));
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  audioCtx = new AudioCtx();
+  audioDest = audioCtx.createMediaStreamDestination();
 
   if (mediaUrl) {
     mediaEl = document.createElement(isAudioOnly ? 'audio' : 'video');
@@ -59,15 +69,10 @@ export async function exportReelVideo({
       mediaEl.onseeked = resolve;
     });
 
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AudioCtx();
     const srcNode = audioCtx.createMediaElementSource(mediaEl);
-    const dest = audioCtx.createMediaStreamDestination();
-    srcNode.connect(dest);
-    dest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
+    srcNode.connect(audioDest);
+    audioDest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
   } else {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AudioCtx();
     demoAudio = createDemoAudioStream(audioCtx);
     demoAudio.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
   }
@@ -94,6 +99,7 @@ export async function exportReelVideo({
 
   const startWall = performance.now();
   const duration = Math.max(2, reel.duration);
+  const enableSfx = settings.enableSfx !== false;
 
   await new Promise((resolve) => {
     const step = () => {
@@ -101,17 +107,42 @@ export async function exportReelVideo({
         ? Math.max(0, mediaEl.currentTime - reel.startSec)
         : (performance.now() - startWall) / 1000;
 
+      const activeSceneIdx = (reel.scenes || []).findIndex((s) => clipTime >= s.startOffset && clipTime <= s.endOffset);
+      const activeScene = activeSceneIdx >= 0 ? reel.scenes[activeSceneIdx] : null;
+
+      if (enableSfx && activeScene) {
+        sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, 0.45);
+      }
+
+      const activePanX = tracker.update({
+        videoEl: mediaEl,
+        speakerFocus: activeScene?.speakerFocus || 'auto',
+        hostLeftPan: reel.hostLeftPan ?? -56,
+        guestRightPan: reel.guestRightPan ?? 56,
+        clipTimeSec: clipTime,
+        transition: activeScene?.transition || 'smooth',
+      });
+
       renderer.renderFrame({
         reel,
         clipTimeSec: clipTime,
         videoEl: mediaEl,
         isAudioOnly,
-        settings: { ...settings, panX: reel.panX ?? settings.panX ?? 0 },
+        settings: {
+          ...settings,
+          cropMode: reel.cropMode || settings.cropMode,
+          captionStyle: reel.captionStyle || settings.captionStyle,
+          hookStyle: reel.hookStyle || settings.hookStyle,
+          hostLeftPan: reel.hostLeftPan ?? -56,
+          guestRightPan: reel.guestRightPan ?? 56,
+        },
+        activePanX,
+        activeSide: tracker.activeSide,
         showSafeZones: false,
       });
 
       const pct = Math.min(99, Math.round((clipTime / duration) * 100));
-      onProgress(pct, `Rendering ${resolution.width}×${resolution.height} (No Watermark) • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
+      onProgress(pct, `Rendering ${resolution.width}×${resolution.height} (SFX + Speaker Cut) • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
 
       if (clipTime >= duration || (mediaEl && mediaEl.ended)) {
         resolve();
@@ -167,8 +198,8 @@ export function buildReelSrt(reel) {
 
 export function buildStoryboardSheet(reel) {
   const header = [
-    `AI VIDEO EDITOR — EDITORIAL PODCAST STORYBOARD & SEO PACK`,
-    `Title: ${reel.title}`,
+    `AI VIDEO EDITOR — EDITORIAL STORYBOARD, SPEAKER CUTS & SEO PACK`,
+    `Title: ${reel.title} | Template: ${reel.templateId}`,
     `Category: ${reel.category} | Viral Score: ${reel.viralScore}/100`,
     `Source Timecode: ${formatTimecode(reel.startSec)} -> ${formatTimecode(reel.endSec)} (${reel.duration.toFixed(1)}s)`,
     `Problem Solved: ${reel.problemSolved}`,
@@ -179,13 +210,13 @@ export function buildStoryboardSheet(reel) {
     `Caption:\n${reel.seo?.caption || ''}`,
     `Hashtags: ${reel.seo?.hashtags || ''}`,
     ``,
-    `=== RESTRAINED STORYBOARD (WHAT / HOW / WHY) ===`,
+    `=== STORYBOARD (SPEAKER FOCUS / TRANSITION / SFX / WHAT-HOW-WHY) ===`,
   ];
 
   const scenes = (reel.scenes || []).map(
     (s, i) =>
-      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Cam: ${s.cameraMotion} | Graphic: ${s.showGraphic ? s.graphicText : 'OFF'} | SFX: ${s.sfx}\n` +
-      `   WHAT: ${s.what || s.directorNote || ''}\n` +
+      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Speaker: ${s.speakerFocus} | Trans: ${s.transition} | Cam: ${s.cameraMotion} | Graphic: ${s.showGraphic ? s.graphicText : 'OFF'} | SFX: ${s.sfx}\n` +
+      `   WHAT: ${s.what || ''}\n` +
       `   HOW:  ${s.how || ''}\n` +
       `   WHY:  ${s.why || ''}`
   );
