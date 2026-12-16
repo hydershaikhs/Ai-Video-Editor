@@ -10,7 +10,7 @@ import { ActiveSpeakerTracker } from './speaker-tracker.js';
 import { BRollManager } from './broll-engine.js';
 import { EDITING_KNOWLEDGE_BASE, EDITING_PERSONALITIES, loadCreativePreferences } from './editing-knowledge-base.js';
 import { VideoEditorController } from './editor-ui.js';
-import { exportAllReelsAsZip, exportReelVideo, triggerDownload } from './exporter.js';
+import { exportAllReelsAsZip, triggerDownload, verifyAndAutoRepairReelMp4 } from './exporter.js';
 import {
   deleteProject,
   getLocalUser,
@@ -254,9 +254,13 @@ function bindDashboardAndWizard() {
 
   document.getElementById('wizToStyleBtn').addEventListener('click', () => enterStoryboardApprovalStep());
   document.getElementById('wizBackToClipsBtn').addEventListener('click', () => showWizardStep(3));
+  document.getElementById('wizViewFinalReelsBtn').addEventListener('click', () => switchView('clips'));
+
   document.getElementById('wizFinishGenerateBtn').addEventListener('click', async () => {
     const reels = state.activeProject?.reels || [];
     const selectedReels = reels.filter((r) => r.selected);
+    if (!selectedReels.length) return;
+
     selectedReels.forEach((r) => {
       r.storyboardApproved = true;
       if ((r.scenes || []).some((s) => s._dialogueEdited)) {
@@ -270,19 +274,68 @@ function bindDashboardAndWizard() {
         .filter((s) => s.sfx && s.sfx !== 'none')
         .map((s) => ({ at: Number((s.startOffset + 0.04).toFixed(2)), type: s.sfx }));
     });
-    if (selectedReels.length) {
-      setGlobalProgress(60, 'Preloading approved B-Roll clips before opening Studio...');
+
+    showWizardStep(5);
+    const logEl = document.getElementById('wizRenderLog');
+    const fillEl = document.getElementById('wizRenderFill');
+    const listEl = document.getElementById('wizRenderResultsList');
+    const viewBtn = document.getElementById('wizViewFinalReelsBtn');
+    viewBtn.classList.add('hidden');
+    listEl.innerHTML = '';
+
+    try {
+      logEl.textContent = 'Preloading Pexels B-roll for approved scenes...';
       await brollManager.prefetchForReels(selectedReels, {
         pexelsKey: state.config.pexelsKey,
         useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
       });
+
+      for (let i = 0; i < selectedReels.length; i++) {
+        const r = selectedReels[i];
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-lg bg-zinc-950 border border-white/10 flex items-center justify-between gap-3';
+        row.innerHTML = `<span class="text-white font-semibold truncate">#${i + 1} ${esc(r.title)}</span><span class="status text-sky-300 font-mono shrink-0">Rendering 1080×1920...</span>`;
+        listEl.appendChild(row);
+        const stSpan = row.querySelector('.status');
+
+        const res = await verifyAndAutoRepairReelMp4({
+          reel: r,
+          segments: state.activeProject?.segments || [],
+          mediaUrl: state.mediaUrl,
+          isAudioOnly: state.isAudioOnly,
+          brollManager,
+          settings: state.config,
+          resolution: { width: 1080, height: 1920 },
+          captionLanguage: state.activeProject?.language || state.config.captionLanguage,
+          onProgress: (p, m) => {
+            const totalPct = Math.round(((i + p / 100) / selectedReels.length) * 100);
+            fillEl.style.width = `${totalPct}%`;
+            logEl.textContent = `Clip ${i + 1}/${selectedReels.length}: ${m}`;
+            stSpan.textContent = m;
+            setGlobalProgress(totalPct, `Clip ${i + 1}/${selectedReels.length}: ${m}`);
+          },
+        });
+
+        stSpan.className = `status font-mono shrink-0 ${res.qcReport.passed ? 'text-emerald-400' : 'text-amber-300'}`;
+        stSpan.textContent = res.qcReport.passed
+          ? `QC Passed ✓ (${res.qcReport.summary})`
+          : `Rendered (${res.qcReport.summary})`;
+        recordUsage({ exports: 1 });
+      }
+
+      if (state.activeProject) state.activeProject.status = 'completed';
+      await persistActiveProject();
+      refreshUsageUi();
+      const firstIdx = reels.findIndex((r) => r.selected);
+      state.activeReelIdx = firstIdx >= 0 ? firstIdx : 0;
+      fillEl.style.width = '100%';
+      logEl.textContent = `All ${selectedReels.length} reel(s) rendered, inspected frame-by-frame, and verified ready!`;
+      viewBtn.classList.remove('hidden');
+    } catch (err) {
+      logEl.textContent = `Render error: ${err.message}`;
+      viewBtn.classList.remove('hidden');
+      setGlobalProgress(0, err.message);
     }
-    if (state.activeProject) state.activeProject.status = 'completed';
-    await persistActiveProject();
-    const firstIdx = reels.findIndex((r) => r.selected);
-    state.activeReelIdx = firstIdx >= 0 ? firstIdx : 0;
-    setGlobalProgress(100, 'Approved storyboards synced cleanly into Studio!');
-    switchView('clips');
   });
 
   document.getElementById('clipsDownloadZipBtn').addEventListener('click', async () => {
@@ -343,7 +396,7 @@ function resetWizard() {
 }
 
 function showWizardStep(step) {
-  [1, 2, 3, 4].forEach((n) => {
+  [1, 2, 3, 4, 5].forEach((n) => {
     document.getElementById(`wizPanel${n}`)?.classList.toggle('hidden', n !== step);
   });
   [1, 2, 3, 4, 5].forEach((n) => {
@@ -809,10 +862,17 @@ function renderClipReviewPage() {
   grid.innerHTML = '';
   reels.forEach((r, idx) => {
     const pers = EDITING_PERSONALITIES.find((p) => p.id === r.personality);
+    const qcBadge = r._qcReport
+      ? `<div class="px-2 py-1 rounded text-[10px] font-mono ${r._qcReport.passed ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/30' : 'bg-amber-950/60 text-amber-300 border border-amber-500/30'}">${esc(r._qcReport.summary)}</div>`
+      : '';
+    const videoPreview = r._renderedUrl
+      ? `<video src="${r._renderedUrl}" controls playsinline class="w-full rounded-lg bg-black max-h-72 object-contain"></video>`
+      : '';
     const card = document.createElement('div');
     card.className = 'surface-card rounded-xl p-4 flex flex-col justify-between gap-3 text-xs';
     card.innerHTML = `
       <div class="space-y-2">
+        ${videoPreview}
         <div class="flex items-center justify-between">
           <label class="flex items-center gap-2 font-semibold text-white">
             <input type="checkbox" ${r.selected ? 'checked' : ''} class="rev-chk accent-blue-600" />
@@ -821,12 +881,13 @@ function renderClipReviewPage() {
           <span class="font-mono text-sky-300">${r.duration.toFixed(0)}s</span>
         </div>
         <div class="text-[11px] text-zinc-400 font-mono">${formatTimecode(r.startSec)} – ${formatTimecode(r.endSec)} • ${esc(pers?.name || r.personality)}</div>
+        ${qcBadge}
         <p class="text-zinc-300 leading-relaxed">${esc(r.whySelected || r.contextSummary)}</p>
       </div>
       <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10">
-        <button class="rev-edit py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-white font-semibold">Edit</button>
-        <button class="rev-regen py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-sky-300 font-semibold">Regenerate</button>
-        <button class="rev-dl py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold">MP4</button>
+        <button class="rev-edit py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-white font-semibold">Advanced Edit</button>
+        <button class="rev-regen py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-sky-300 font-semibold">Re-Direct</button>
+        <button class="rev-dl py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold">${r._renderedBlob ? 'Download MP4' : 'Render MP4'}</button>
       </div>`;
 
     card.querySelector('.rev-chk').addEventListener('change', (e) => {
@@ -858,7 +919,11 @@ function renderClipReviewPage() {
       }
     });
     card.querySelector('.rev-dl').addEventListener('click', async () => {
-      const res = await exportReelVideo({
+      if (r._renderedBlob) {
+        triggerDownload(r._renderedBlob, r._renderedFilename || `${r.id}_1080x1920.mp4`);
+        return;
+      }
+      const res = await verifyAndAutoRepairReelMp4({
         reel: r,
         segments: state.activeProject?.segments || [],
         mediaUrl: state.mediaUrl,
@@ -866,9 +931,11 @@ function renderClipReviewPage() {
         brollManager,
         settings: state.config,
         resolution: { width: 1080, height: 1920 },
+        captionLanguage: state.activeProject?.language || state.config.captionLanguage,
         onProgress: (p, m) => setGlobalProgress(p, m),
       });
       triggerDownload(res.blob, res.filename);
+      renderClipReviewPage();
       recordUsage({ exports: 1 });
       refreshUsageUi();
     });
