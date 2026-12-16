@@ -1,35 +1,13 @@
-# AI VIDEO EDITOR — 3-Hour Podcast to Viral Reels Studio
+# AI VIDEO EDITOR — Black & Blue Podcast Reels Studio
 
-A **free, zero-watermark**, Vercel-ready AI podcast clipping and motion-graphics storyboarding studio.
+A **free, zero-watermark, cinema-grade** podcast-to-Reels studio built for Instagram Reels, Facebook Reels, and TikTok.
 
-## Features
-- **Fast 3-Hour Podcast Ingestion:** Extracts lightweight 16kHz mono WAV audio chunks (`~3.68 MB` each) directly in the browser so multi-GB video files never hit Vercel's `4.5 MB` serverless payload limit.
-- **6–7 High-Curiosity Viral Reels:** Analyzes full transcripts (via **Free Gemini 2.5 Flash**, **Free Groq Llama 3.3 / Whisper**, optional **Claude**, or the built-in **Zero-API Curiosity Engine**) to find pattern-interrupt hooks, open loops, and contrarian insights.
-- **Motion Graphics & Kinetic Typography:** Real-time 1080×1920 9:16 HTML5 Canvas engine with Hormozi Pop, Neon Cyber, Kinetic Slam, Karaoke Sweep, and Clean Minimal captions, punch-in camera zooms, hook alert cards, stat/callout badges, retention bar, and waveform visualizer.
-- **Scene-by-Scene Storyboarding:** Editable `HOOK → TENSION → INSIGHT → PAYOFF` storyboard cards with camera motion, graphic overlays, SFX cues, and downloadable `.SRT` + Production Shot-List.
-- **100% Free & Zero Watermark Export:** Renders 9:16 video directly in-browser via Canvas + WebAudio + MediaRecorder.
-
-## Project Structure
-```text
-AI VIDEO EDITOR/
-├── index.html             # Studio UI
-├── vercel.json            # Vercel Fluid Compute & security headers
-├── css/style.css          # Dark studio styling
-├── js/
-│   ├── app.js             # Main studio controller
-│   ├── audio-processor.js # Fast 3-hr browser audio chunker & SRT/VTT parser
-│   ├── ai-engine.js       # Gemini / Groq / Claude / Local Curiosity engine
-│   ├── canvas-renderer.js # 1080x1920 motion graphics & text animation engine
-│   ├── exporter.js        # Zero-watermark video, SRT & storyboard exporter
-│   └── demo-podcast.js    # 1-click 3-hr studio demo
-└── api/
-    ├── analyze.mjs        # Vercel Node.js serverless AI proxy
-    └── transcribe.mjs     # Vercel Node.js serverless Groq Whisper proxy
-```
-
-## Deploy to Vercel
-1. Upload this folder to a GitHub repository (or use **Vercel Drop** / `vercel --prod`).
-2. Optional Environment Variables in Vercel Project Settings (if enabling server proxy mode):
-   - `GEMINI_API_KEY` (Free tier at Google AI Studio)
-   - `GROQ_API_KEY` (Free tier at Groq Console)
-   - `ANTHROPIC_API_KEY` (Optional)
+## Key Capabilities
+- **2–3 Hour Podcast Ingestion:** Fast client-side speech chunking (`~3.5 MB` 16kHz WAV or FFmpeg.wasm MP3 extraction) + SRT/VTT/Transcript import.
+- **Top 5 Curated 20–35s Clips:** Extracts 5 high-reach moments (Curiosity Hook, Problem Solver, Humor/Laugh, Contrarian Truth) with **Problem Solved** & **Why Selected** reasoning.
+- **Restrained Editorial Motion Graphics (No AI Spam):**
+  - Modeled on *Raj Shamani (Figuring Out)* & *Diary of a CEO (DOAC)* pacing.
+  - Clean 2.8s Hook Opener + max 1–2 intentional callout beats per clip so the speaker stays front and center.
+  - Horizontal Speaker Pan (`Left / Right`) for 2-person podcast framing, plus Trim In/Out (`-1s / +1s`), Subtle Punch-In Zoom, and 4 clean subtitle styles.
+- **Full Storyboarding (`What / How / Why`) + IG/FB/TikTok SEO Kit:** Ready-to-copy Viral Reel Title, Caption, Hashtags, `.SRT` subtitles, and Production Shot-List.
+- **100% Free & Zero Watermark:** Renders 1080×1920 or 720×1280 9:16 video directly in your browser.
