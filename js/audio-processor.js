@@ -363,3 +363,124 @@ export function alignEditedWords(newText, existingWords = [], clipDuration = 25)
     return { word, start, end };
   });
 }
+
+const LOANWORD_ROMAN_MAP = {
+  'क्या': 'kya', 'क्यूँ': 'kyun', 'क्यों': 'kyun', 'क्योंकि': 'kyunki', 'क्यूंकि': 'kyunki',
+  'नहीं': 'nahi', 'नही': 'nahi', 'हैं': 'hain', 'है': 'hai', 'हो': 'ho', 'था': 'tha', 'थे': 'the', 'थी': 'thi',
+  'में': 'mein', 'से': 'se', 'को': 'ko', 'का': 'ka', 'की': 'ki', 'के': 'ke', 'और': 'aur', 'पर': 'par', 'भी': 'bhi',
+  'तो': 'toh', 'ये': 'ye', 'यह': 'yeh', 'वो': 'wo', 'वह': 'woh', 'इस': 'is', 'उस': 'us', 'जो': 'jo',
+  'तुम': 'tum', 'तुम्हे': 'tumhe', 'तुम्हें': 'tumhe', 'तुम्हारा': 'tumhaara', 'तुम्हारी': 'tumhaari', 'तुम्हारे': 'tumhaare',
+  'हम': 'hum', 'हमारा': 'hamaara', 'आप': 'aap', 'मैं': 'main', 'मेरा': 'mera', 'मेरी': 'meri', 'खुद': 'khud',
+  'लोग': 'log', 'ज्यादातर': 'zyaadaatar', 'ज़्यादातर': 'zyaadaatar', 'हमेशा': 'hamesha', 'कोई': 'koi',
+  'जानते': 'jaante', 'करते': 'karte', 'करना': 'karna', 'करने': 'karne', 'करो': 'karo', 'करता': 'karta',
+  'रहते': 'rahte', 'पाते': 'paate', 'याद': 'yaad', 'रखना': 'rakhna', 'आयेगा': 'aayega', 'आएगा': 'aayega',
+  'बदलने': 'badalne', 'उठना': 'uthna', 'होगा': 'hoga', 'होगी': 'hogi', 'मेहनत': 'mehnat', 'करनी': 'karni',
+  'अपने': 'apne', 'लड़ना': 'ladna', 'लड़ना': 'ladna', 'आज': 'aaj', 'शुरू': 'shuru', 'लेकिन': 'lekin', 'लिए': 'liye',
+  'परफेक्ट': 'perfect', 'टाइम': 'time', 'वेट': 'wait', 'लाइफ': 'life', 'ग्रो': 'grow', 'ड्रीम्स': 'dreams',
+  'फ्यूचर': 'future', 'डिसिशन': 'decision', 'डिपेंड': 'depend', 'बिजनेस': 'business', 'प्रॉब्लम': 'problem',
+  'मैनेजमेंट': 'management', 'मनी': 'money', 'फोकस': 'focus', 'वीडियो': 'video', 'पॉडकास्ट': 'podcast',
+  'सीक्रेट': 'secret', 'सिस्टम': 'system', 'मिस्टेक': 'mistake', 'रिजल्ट': 'result', 'स्टार्ट': 'start',
+  'करियर': 'career', 'फेल': 'fail', 'सक्सेस': 'success', 'टीम': 'team', 'मार्केटिंग': 'marketing',
+  'कस्टमर': 'customer', 'प्रोडक्ट': 'product', 'कंपनी': 'company', 'पैसा': 'paisa', 'असली': 'asli', 'गलती': 'galti',
+  'کیوں': 'kyun', 'کیونکہ': 'kyunki', 'نہیں': 'nahi', 'ہیں': 'hain', 'ہے': 'hai', 'میں': 'mein', 'اور': 'aur',
+  'تم': 'tum', 'آپ': 'aap', 'ہم': 'hum', 'وہ': 'wo', 'یہ': 'ye', 'لوگ': 'log', 'وقت': 'waqt', 'محنت': 'mehnat',
+  'زندگی': 'zindagi', 'خواب': 'khwaab', 'فیصلہ': 'faisla', 'آج': 'aaj', 'کل': 'kal', 'شروع': 'shuru',
+};
+
+const DEVA_CONSONANTS = {
+  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
+  'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'ny',
+  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
+  'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+  'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
+  'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h',
+  'क़': 'q', 'ख़': 'kh', 'ग़': 'gh', 'ज़': 'z', 'ड़': 'd', 'ढ़': 'dh', 'फ़': 'f', 'य़': 'y',
+  'क़': 'q', 'ख़': 'kh', 'ग़': 'gh', 'ज़': 'z', 'ड़': 'd', 'ढ़': 'dh', 'फ़': 'f', 'य़': 'y',
+};
+const DEVA_INDEP_VOWELS = {
+  'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri',
+  'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'ऑ': 'o', 'ऍ': 'e',
+};
+const DEVA_MATRAS = {
+  'ा': 'aa', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri',
+  'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ॉ': 'o', 'ॅ': 'e',
+};
+const URDU_MAP = {
+  'ا': 'a', 'آ': 'aa', 'ب': 'b', 'پ': 'p', 'ت': 't', 'ٹ': 't', 'ث': 's', 'ج': 'j', 'چ': 'ch',
+  'ح': 'h', 'خ': 'kh', 'د': 'd', 'ڈ': 'd', 'ذ': 'z', 'ر': 'r', 'ڑ': 'r', 'ز': 'z', 'ژ': 'zh',
+  'س': 's', 'ش': 'sh', 'ص': 's', 'ض': 'z', 'ط': 't', 'ظ': 'z', 'ع': 'a', 'غ': 'gh', 'ف': 'f',
+  'ق': 'q', 'ک': 'k', 'گ': 'g', 'ل': 'l', 'م': 'm', 'ن': 'n', 'ں': 'n', 'و': 'o', 'ہ': 'h',
+  'ھ': 'h', 'ء': '', 'ی': 'i', 'ے': 'e', 'ئ': 'y',
+};
+
+export function transliterateWordToRoman(word = '') {
+  const raw = String(word || '');
+  if (!/[\u0900-\u097F\u0600-\u06FF]/.test(raw)) return raw; // English/Latin completely untouched!
+
+  const m = raw.match(/^([^a-zA-Z0-9\u0900-\u097F\u0600-\u06FF]*)(.*?)([^a-zA-Z0-9\u0900-\u097F\u0600-\u06FF]*)$/);
+  const lead = m ? m[1] : '';
+  const core = (m ? m[2] : raw).replace(/\u0964/g, '.');
+  let trail = (m ? m[3] : '').replace(/\u0964/g, '.');
+  if (core.endsWith('।')) trail = '.' + trail;
+  const cleanCore = core.replace(/[।\u200C\u200D]/g, '');
+
+  if (LOANWORD_ROMAN_MAP[cleanCore]) return `${lead}${LOANWORD_ROMAN_MAP[cleanCore]}${trail}`;
+
+  // Phonetic Devanagari syllable converter
+  if (/[\u0900-\u097F]/.test(cleanCore)) {
+    const chars = Array.from(cleanCore);
+    let out = '';
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      const next = chars[i + 1] || '';
+      if (ch === '\u093C' || ch === '\u200D' || ch === '\u200C') continue;
+      if (DEVA_INDEP_VOWELS[ch]) {
+        out += DEVA_INDEP_VOWELS[ch];
+        continue;
+      }
+      if (DEVA_CONSONANTS[ch] || (next === '\u093C' && DEVA_CONSONANTS[ch + next])) {
+        const consKey = next === '\u093C' && DEVA_CONSONANTS[ch + next] ? ch + next : ch;
+        if (next === '\u093C' && DEVA_CONSONANTS[ch + next]) i++;
+        const cons = DEVA_CONSONANTS[consKey];
+        const after = chars[i + 1] || '';
+        out += cons;
+        if (after === '्') {
+          i++; // Virama suppresses inherent 'a'
+        } else if (DEVA_MATRAS[after]) {
+          out += DEVA_MATRAS[after];
+          i++;
+        } else if (i < chars.length - 1 && after !== 'ं' && after !== 'ँ') {
+          out += 'a';
+        }
+        continue;
+      }
+      if (ch === 'ं' || ch === 'ँ') {
+        out += 'n';
+        continue;
+      }
+      if (ch === 'ः') {
+        out += 'h';
+        continue;
+      }
+      out += ch;
+    }
+    return `${lead}${out || cleanCore}${trail}`;
+  }
+
+  // Perso-Arabic Urdu basic converter
+  let uOut = '';
+  for (const ch of Array.from(cleanCore)) {
+    uOut += URDU_MAP[ch] !== undefined ? URDU_MAP[ch] : ch;
+  }
+  return `${lead}${uOut || cleanCore}${trail}`;
+}
+
+export function preserveWordsInLanguage(words = [], captionLanguage = 'roman') {
+  const needsRoman = captionLanguage === 'roman' || captionLanguage === 'hinglish';
+  if (!needsRoman) return words.map((w) => ({ ...w }));
+  return words.map((w, idx) => {
+    let roman = transliterateWordToRoman(w.word);
+    if (idx === 0 && /^[a-z]/.test(roman)) roman = roman[0].toUpperCase() + roman.slice(1);
+    return { ...w, word: roman };
+  });
+}
