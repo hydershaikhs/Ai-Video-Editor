@@ -99,6 +99,13 @@ Return STRICT JSON ONLY:
 {
   "highlightKeywords": ["biggest", "problem", "management"],
   "musicMood": "editorial | emotional | tense | none",
+  "subtitleConfig": {
+    "style": "editorial-pop | minimal-gradient | kinetic-highlight | clean-boxless",
+    "position": "lower-safe | mid-safe",
+    "anim": "pop | slide | glow",
+    "accentColor": "#38BDF8",
+    "fontFamily": "Plus Jakarta Sans | Space Grotesk"
+  },
   "beatDirections": [
     {
       "beatIndex": 0,
@@ -705,6 +712,14 @@ export async function generateStoryboardsForSelectedClips({
         }
 
         if (directed.musicMood) reel.musicMood = directed.musicMood;
+        if (directed.subtitleConfig) {
+          const sc = directed.subtitleConfig;
+          if (['editorial-pop', 'minimal-gradient', 'kinetic-highlight', 'clean-boxless'].includes(sc.style)) reel.subtitleStyle = sc.style;
+          if (['lower-safe', 'mid-safe', 'top-safe'].includes(sc.position)) reel.subtitlePosition = sc.position;
+          if (['pop', 'slide', 'glow', 'none'].includes(sc.anim)) reel.subtitleAnim = sc.anim;
+          if (typeof sc.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(sc.accentColor)) reel.highlightColor = sc.accentColor;
+          if (['Plus Jakarta Sans', 'Space Grotesk', 'Inter'].includes(sc.fontFamily)) reel.fontFamily = sc.fontFamily;
+        }
 
         const dirList = Array.isArray(directed.beatDirections) ? directed.beatDirections : (Array.isArray(directed.scenes) ? directed.scenes : []);
         reel.scenes = canonicalBeats.map((beat, bi) => {
