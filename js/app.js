@@ -357,6 +357,9 @@ async function runWizardAnalysis() {
         shouldCancel: () => state.cancelRequested,
         onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
       });
+      // Cache completed transcript immediately so clicking Retry skips re-uploading audio!
+      state.pendingWizardSegments = segments;
+      durationSec = segments.length ? segments[segments.length - 1].end : durationSec;
     }
 
     if (state.cancelRequested) return;
