@@ -1,90 +1,109 @@
 /**
- * 2-Pass Editorial Podcast Director AI Engine
- * - Supports English, Hindi (Devanagari), and Roman Urdu / Hinglish podcasts
- * - Pass 1: Scans full 1-3 hr podcast tone & selects 5 spread-out 20-32s viral scenes
- * - Pass 2: Dedicated per-clip Director analyzes exact word-by-word timestamps of each
- *   selected clip to align speaker turns, B-roll cutaways, original AE motion beats,
- *   millisecond SFX cues, and Romanized word-by-word highlighted captions!
+ * 2-Pass AI Creative Director Engine
+ * - Pass 1: Scans full 1-3 hour podcast transcript, detects language/tone, selects 5 distinct
+ *   20-32s complete mini-stories with full 10-field editorial analysis & platform-specific SEO.
+ * - Pass 2: Injects the A-K Editing Knowledge Base + explicit user creative preferences into a
+ *   dedicated per-clip Director pass that assigns an Editing Personality, speaker turns,
+ *   exact word-synced B-roll queries, restrained motion beats, SFX cues, and highlighted words.
  */
 
 import { formatTimecode, interpolateWords } from './audio-processor.js';
+import {
+  EDITING_PERSONALITIES,
+  loadCreativePreferences,
+  retrieveKnowledgeRulesPrompt,
+} from './editing-knowledge-base.js';
 
 export const VISUAL_MODES = [
-  { id: 'speaker-only', label: 'Speaker Center Shot', desc: 'Clean single-speaker 9:16 crop (medium or tight close-up)' },
-  { id: 'broll-cutaway', label: 'Pexels B-Roll Cutaway', desc: 'Contextual portrait B-roll matched to exact spoken phrase' },
-  { id: 'cinema-quote-card', label: 'Cinema Quote Cutaway', desc: 'Original Black & Blue glass metaphor + RGB split emphasis' },
-  { id: 'kinetic-data-arc', label: 'Kinetic Trajectory Arc', desc: 'Original 3D progress arc + milestone stat beat' },
-  { id: 'speaker-takeaway', label: 'Masked Speaker + Points', desc: 'Circular speaker cutout + 3 animated takeaway points' },
+  { id: 'speaker-only', label: 'Speaker Center Shot', desc: 'Clean single-speaker 9:16 framing (medium or tight close-up)' },
+  { id: 'broll-cutaway', label: 'Pexels B-Roll Cutaway', desc: 'Contextual portrait stock video/photo supporting spoken line' },
+  { id: 'cinema-quote-card', label: 'Editorial Quote Card', desc: 'Restrained obsidian-blue glass emphasis beat' },
+  { id: 'kinetic-data-arc', label: 'Kinetic Trajectory Arc', desc: 'Clean animated diagram/milestone beat for numbers or shifts' },
+  { id: 'speaker-takeaway', label: 'Masked Speaker + Points', desc: 'Speaker cutout paired with 3 key takeaway lines' },
 ];
 
-export const PASS1_CURATION_PROMPT = `You are a senior podcast viral strategist & video editor.
-Analyze the ENTIRE 1-to-3 hour podcast transcript (which may be in English, Hindi, Urdu, or Hinglish):
-1. Understand the overall PODCAST TONE, conversation flow, and audience psychology.
-2. Spread your picks across the WHOLE episode (early, middle, climax, late insights) — NEVER cluster all clips at the start.
-3. Select EXACTLY 5 standalone, high-reach 20-to-32-second Reels for Instagram, Facebook, and TikTok (Curiosity Hooks, Problem Solvers, Humor/Laughs, Contrarian Truths).
+export const PASS1_CURATION_PROMPT = `You are an experienced Podcast Video Editor & Creative Director.
+Analyze the ENTIRE podcast transcript (English, Hindi, Urdu, Roman Urdu, or Hinglish):
+1. Do NOT cluster clips at the beginning — evaluate the entire podcast from start to finish.
+2. For podcasts >= 3 minutes, select EXACTLY 5 completely different moments (each 20 to 32 seconds long) covering diverse angles: problem-solving, unexpected revelation, contrarian opinion, humor/funny story, or emotional storytelling. For short test videos under 3 minutes, select 1 to 5 valid clips fitting within the actual video duration.
+3. Every clip MUST be a complete mini-story (opening hook -> meaningful context -> satisfying payoff).
+4. NEVER invent dialogue, alter the speaker's meaning, or invent timestamps beyond the transcript end. Never output fake numeric viral scores.
+5. Generate honest, non-spammy platform-specific SEO for Instagram Reels, Facebook Reels, and TikTok.
 
-Return STRICT JSON ONLY (no markdown fences):
+Return STRICT JSON ONLY:
 {
   "podcastTone": {
-    "tone": "Candid Storytelling & Practical Strategy",
-    "pacing": "High-retention 2-speaker conversation",
-    "summary": "1-sentence summary of the full episode's tone and viral angle"
+    "tone": "Overall podcast emotional & conversational tone",
+    "pacing": "Dialogue rhythm description",
+    "detectedLanguage": "English | Hindi | Urdu | Hinglish",
+    "summary": "1-sentence summary of the complete podcast"
   },
   "reels": [
     {
       "id": "reel-1",
-      "title": "Punchy Editorial Title (4-7 words)",
-      "hookOverlay": "CLEAN 2-LINE HOOK (MAX 7 WORDS)",
-      "category": "Curiosity Hook | Problem Solver | Humor / Laugh | Contrarian Truth",
-      "problemSolved": "Specific problem or curiosity this 25s clip answers",
-      "whySelected": "Why this exact moment stands out across the full podcast",
-      "viralScore": 96,
+      "title": "Clear Editorial Title (4-7 words)",
+      "mainHook": "Punchy 2-line opening hook (max 7 words)",
+      "category": "Problem Solver | Contrarian Truth | Unexpected Reveal | Humor / Story | Emotional Insight",
+      "personality": "cinematic-documentary | premium-editorial | modern-podcast | minimalist-storytelling | kinetic-typography | educational-explainer | emotional-storytelling | dynamic-social",
       "startSec": 420.0,
-      "endSec": 446.0,
+      "endSec": 447.0,
+      "contextSummary": "Complete context of what is happening in this conversation",
+      "whySelected": "Why this clip stands out across the entire episode",
+      "viewerValue": "Concrete takeaway or clarity this gives the viewer",
+      "retentionReason": "Why a viewer watches from second 1 through the payoff",
+      "suggestedAudience": "Target audience (e.g., Founders, Creators, Students)",
+      "viralAssessment": "Qualitative assessment of shareability & save potential (no fake numbers)",
       "seo": {
-        "reelTitle": "SEO Viral Reel Title",
-        "caption": "Engaging IG/FB/TikTok caption with question CTA",
-        "hashtags": "#podcastclips #mindset #reels #viral #podcast"
+        "title": "SEO-friendly descriptive title",
+        "keywords": "keyword1, keyword2, keyword3",
+        "instagramCaption": "Engaging IG Reels caption with question CTA",
+        "facebookCaption": "Conversational Facebook Reels caption encouraging shares/comments",
+        "tiktokCaption": "Short punchy TikTok caption",
+        "hashtags": "#podcast #mindset #entrepreneurship"
       }
     }
   ]
 }`;
 
-export function buildPass2DirectorPrompt(captionLanguage = 'roman') {
+export function buildPass2DirectorPrompt(captionLanguage = 'roman', prefs = loadCreativePreferences(), personalityId = 'modern-podcast') {
+  const personality = EDITING_PERSONALITIES.find((p) => p.id === personalityId) || EDITING_PERSONALITIES[2];
+  const kbPrompt = retrieveKnowledgeRulesPrompt(prefs);
+
   const langRule =
     captionLanguage === 'roman'
-      ? `LANGUAGE & SCRIPT RULE: Convert any Devanagari Hindi or Arabic Urdu words into clean, natural, viral ROMAN HINGLISH / ROMAN URDU (e.g., "Sabse badi galti yeh hoti hai bhai") while keeping English words in English. Every index "i" MUST match the original word timing 1:1.`
-      : captionLanguage === 'english'
-      ? `LANGUAGE & SCRIPT RULE: Keep clean English captions. Fix minor speech-to-text typos while preserving every word index "i".`
-      : `LANGUAGE & SCRIPT RULE: Keep natural original script (Devanagari Hindi / English as spoken) while fixing minor typos for every word index "i".`;
+      ? `LANGUAGE RULE: Keep English words in English. Convert any Devanagari Hindi or Perso-Arabic Urdu script words into clean, natural ROMAN URDU / HINGLISH matching the spoken pronunciation (never rewrite meaning or translate English into Hindi or vice versa). Index "i" MUST match 1:1.`
+      : captionLanguage === 'hindi'
+      ? `LANGUAGE RULE: Keep spoken Hindi in accurate Devanagari script and English terms naturally. Fix minor ASR typos only while keeping index "i" 1:1.`
+      : `LANGUAGE RULE: Preserve the speaker's original spoken words accurately while fixing minor ASR typos, keeping index "i" 1:1.`;
 
-  return `You are an elite After Effects & Premiere Pro Podcast Reel Director (inspired by clean editorial rhythm, never generic AI clutter).
-You are given ONE selected 20-32 second podcast clip with EXACT indexed word timestamps [i @ seconds] "word".
+  return `You are a Premiere Pro / After Effects Creative Director directing ONE selected 20-32s podcast clip.
+EDITING PERSONALITY FOR THIS CLIP: "${personality.name}" (${personality.desc})
 
-YOUR TASK:
-1. ${langRule}
-2. Read the exact conversation flow: detect when Speaker 1 ("host-left") vs Speaker 2 ("guest-right") is speaking at exact word boundaries. Strictly show ONLY the speaking person centered in 9:16 on speaker shots!
-3. Build 3 to 5 precision Storyboard Beats covering 0.0s to the end of the clip, locked to exact spoken timestamps:
-   - Use "speaker-only" (medium or tight close-up) for most human delivery.
-   - Place "broll-cutaway" (with a specific English Pexels "brollQuery") ONLY at the exact seconds where a visual story/scene is described.
-   - Place at most ONE original graphic beat ("cinema-quote-card", "kinetic-data-arc", or "speaker-takeaway") at a high-impact realization moment.
-4. Pick 4 to 8 "emphasisWords" (exact lowercase words from your normalizedWords) that carry emotional/curiosity weight.
-5. Design exact timestamped "sfxCues" synced to transitions and punchlines ("subtle-whoosh", "camera-shutter", "soft-pop", "riser", "impact-hit").
+${kbPrompt}
+
+${langRule}
+
+THINK STEP-BY-STEP BEFORE OUTPUTTING JSON:
+- What is the speaker actually communicating and feeling?
+- Detect consistent speaker turns ("host-left" vs "guest-right") based on dialogue Q&A boundaries — show ONLY the active speaker centered in 9:16.
+- Place B-roll ("broll-cutaway") ONLY if a concrete visual improves comprehension, keeping it short (2.5-4.5s) and returning to the speaker.
+- Place at most 1 restrained motion graphic beat ("cinema-quote-card", "kinetic-data-arc", or "speaker-takeaway") if it clarifies a number, shift, or key point. Do NOT add graphics just because they exist.
+- Choose 4-8 "emphasisWords" from your normalizedWords and subtle timestamped "sfxCues".
 
 Return STRICT JSON ONLY:
 {
   "normalizedWords": [{"i": 0, "w": "Word"}],
-  "emphasisWords": ["secret", "million", "focus"],
+  "emphasisWords": ["focus", "mistake"],
+  "musicMood": "editorial | emotional | none",
   "sfxCues": [
     {"at": 0.05, "type": "subtle-whoosh"},
-    {"at": 6.40, "type": "camera-shutter"},
-    {"at": 18.50, "type": "impact-hit"}
+    {"at": 12.40, "type": "soft-pop"}
   ],
   "scenes": [
     {
-      "label": "HOOK",
+      "label": "OPENING HOOK",
       "startOffset": 0,
-      "endOffset": 4.2,
+      "endOffset": 4.0,
       "visualMode": "speaker-only",
       "speakerFocus": "host-left",
       "cropTightness": "tight",
@@ -93,9 +112,9 @@ Return STRICT JSON ONLY:
       "brollQuery": "",
       "displayKeyword": "",
       "bullets": [],
-      "what": "Tight single-speaker close-up on opening hook",
-      "how": "Centers active speaker immediately at 115% scale",
-      "why": "Locks viewer eye-contact in first 2 seconds"
+      "what": "What the speaker says & visual shown",
+      "how": "Framing, transition & pacing execution",
+      "why": "Editorial reason this serves retention & emotion"
     }
   ]
 }`;
@@ -113,13 +132,12 @@ export async function transcribeChunksWithGroq({
   const CONCURRENCY = 3;
   let nextIdx = 0;
 
-  // Whisper continuation prompt trick to bias Hinglish/Roman Urdu output
   let whisperPrompt =
-    'Yeh podcast ek casual baat-cheet hai jisme hum business, mindset, aur real life ke baare mein baat karte hain. Sabhi baatein Roman Hindi aur English mein hain, jaise bhai, yaar, matlab, kyunki, sabse bada secret.';
+    'Yeh podcast ek casual baat-cheet hai jisme hum business, mindset, aur real life ke baare mein baat karte hain. Sabhi baatein Roman Hindi, Urdu aur English mein hain, jaise bhai, yaar, matlab, kyunki, sabse bada secret.';
   let whisperLang = 'auto';
 
   if (captionLanguage === 'english') {
-    whisperPrompt = "Welcome to the podcast. Today we're discussing practical business, mindset, and growth strategies.";
+    whisperPrompt = "Welcome to the podcast. Today we're discussing practical business, mindset, and storytelling.";
     whisperLang = 'en';
   } else if (captionLanguage === 'hindi') {
     whisperPrompt = 'नमस्ते दोस्तों, आज के पॉडकास्ट में हम बिजनेस, माइंडसेट और जीवन के बारे में बात करेंगे।';
@@ -153,14 +171,14 @@ export async function transcribeChunksWithGroq({
       }
 
       if (!res.ok) {
-        throw new Error(`Chunk ${i + 1} transcription failed: ${(await res.text()).slice(0, 180)}`);
+        throw new Error(`Transcription failed on chunk ${i + 1}: ${(await res.text()).slice(0, 180)}`);
       }
 
       results[i] = { data: await res.json(), offset: chunk.startSec || 0, endFallback: chunk.endSec };
       completed++;
       onProgress(
         Math.round((completed / chunks.length) * 100),
-        `Transcribing speech: ${completed}/${chunks.length} chunks (${formatTimecode(chunk.endSec)})`
+        `Transcribing chunk ${completed}/${chunks.length} (${formatTimecode(chunk.endSec)})`
       );
     }
   }
@@ -221,23 +239,35 @@ async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userP
     const payload = await res.json();
     rawJsonText = typeof payload.result === 'string' ? payload.result : JSON.stringify(payload);
   } else if (provider === 'groq') {
-    const callGroq = async (model) =>
-      fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const callGroq = async (model, useJsonFormat = true) => {
+      const body = {
+        model,
+        temperature: 0.35,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      };
+      if (useJsonFormat) body.response_format = { type: 'json_object' };
+      return fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model,
-          temperature: 0.35,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
+        body: JSON.stringify(body),
       });
-    let res = await callGroq('openai/gpt-oss-120b');
-    if (!res.ok) res = await callGroq('llama-3.3-70b-versatile');
-    if (!res.ok) throw new Error(`Groq error: ${(await res.text()).slice(0, 180)}`);
+    };
+
+    const models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    let res = null;
+    for (const m of models) {
+      res = await callGroq(m, true);
+      if (res.status === 400) res = await callGroq(m, false);
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, 1800));
+        res = await callGroq(m, false);
+      }
+      if (res.ok) break;
+    }
+    if (!res || !res.ok) throw new Error(`Groq error: ${(await res?.text())?.slice(0, 180)}`);
     const data = await res.json();
     rawJsonText = data?.choices?.[0]?.message?.content || '';
   } else if (provider === 'gemini') {
@@ -274,17 +304,19 @@ async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userP
   }
 
   const cleaned = rawJsonText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  const slice = firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned;
+  return JSON.parse(slice);
 }
 
 /**
- * 2-Pass Pipeline:
- * Pass 1 -> Pick 5 best scenes across the full episode.
- * Pass 2 -> Run dedicated per-clip word-synced Director for EACH clip!
+ * Full 2-Pass AI Creative Director Pipeline
  */
 export async function analyzePodcastForViralReels({
   segments,
@@ -293,6 +325,7 @@ export async function analyzePodcastForViralReels({
   useVercelApi,
   durationSec,
   captionLanguage = 'roman',
+  creativePrefs = loadCreativePreferences(),
   onProgress = () => {},
 }) {
   if (!segments || segments.length === 0) {
@@ -300,40 +333,38 @@ export async function analyzePodcastForViralReels({
   }
 
   if (provider === 'local' || (!apiKey && !useVercelApi)) {
-    onProgress(55, 'Curating 5 viral moments & building script-synced storyboards...');
-    const result = runLocalCuriosityAnalyzer(segments, durationSec);
-    onProgress(100, `Curated ${result.reels.length} unique edited clips.`);
-    return result;
+    throw new Error('Cloud AI provider (Groq / Gemini / Claude) is required for authentic creative analysis. Configure an API key or Vercel env.');
   }
 
-  // PASS 1: Episode-wide curation
   const compactTranscript = buildCompactTranscript(segments);
-  onProgress(20, `Pass 1/2: Deep-analyzing full podcast tone & selecting 5 viral clips (${provider.toUpperCase()})...`);
+  onProgress(20, `Pass 1/2: Analyzing complete podcast transcript (${provider.toUpperCase()})...`);
   const pass1 = await callLlmJson({
     provider,
     apiKey,
     useVercelApi,
     systemPrompt: PASS1_CURATION_PROMPT,
-    userPrompt: `TRANSCRIPT:\n${compactTranscript}`,
+    userPrompt: `COMPLETE PODCAST TRANSCRIPT:\n${compactTranscript}`,
   });
 
   if (!Array.isArray(pass1.reels) || pass1.reels.length === 0) {
-    throw new Error('Pass 1 returned no clips.');
+    throw new Error('AI returned zero valid moments from the transcript.');
   }
 
-  const baseReels = hydrateReelsWithWords(pass1.reels.slice(0, 5), segments);
+  const baseReels = hydrateReelsWithWords(pass1.reels.slice(0, 5), segments, creativePrefs);
 
-  // PASS 2: Dedicated Per-Clip Word-Synced Director Pass (parallelized across all 5 clips!)
-  onProgress(50, 'Pass 2/2: Word-by-word script directing, Romanization, B-roll & SFX timing for all 5 clips...');
-  const pass2Prompt = buildPass2DirectorPrompt(captionLanguage);
-
+  onProgress(50, 'Pass 2/2: Creative Director planning unique storyboards, speaker turns, B-roll & SFX...');
   let directedCount = 0;
-  await Promise.all(
-    baseReels.map(async (reel, idx) => {
-      if (!reel.words || reel.words.length === 0) return;
-      const indexedScript = reel.words
-        .map((w, wi) => `[${wi} @ ${w.start.toFixed(2)}s] ${w.word}`)
-        .join('\n');
+  let nextReelIdx = 0;
+  const runDirectorWorker = async () => {
+    while (nextReelIdx < baseReels.length) {
+      const idx = nextReelIdx++;
+      const reel = baseReels[idx];
+      if (!reel.words || reel.words.length === 0) {
+        directedCount++;
+        continue;
+      }
+      const indexedScript = reel.words.map((w, wi) => `[${wi} @ ${w.start.toFixed(2)}s] ${w.word}`).join('\n');
+      const pass2Prompt = buildPass2DirectorPrompt(captionLanguage, creativePrefs, reel.personality);
 
       try {
         const directed = await callLlmJson({
@@ -341,21 +372,19 @@ export async function analyzePodcastForViralReels({
           apiKey,
           useVercelApi,
           systemPrompt: pass2Prompt,
-          userPrompt: `CLIP TITLE: ${reel.title}\nCLIP DURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+          userPrompt: `CLIP TITLE: ${reel.title}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
         });
 
-        // Apply index-matched normalized/Romanized words preserving exact Whisper timings!
         if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
           const map = new Map(directed.normalizedWords.map((nw) => [Number(nw.i), String(nw.w || '').trim()]));
-          reel.words = reel.words.map((orig, wi) => ({
-            ...orig,
-            word: map.get(wi) || orig.word,
-          }));
+          reel.words = reel.words.map((orig, wi) => ({ ...orig, word: map.get(wi) || orig.word }));
         }
 
         if (Array.isArray(directed.emphasisWords) && directed.emphasisWords.length > 0) {
           reel.emphasisWords = detectEmphasisWords(reel.words, directed.emphasisWords);
         }
+
+        if (directed.musicMood) reel.musicMood = directed.musicMood;
 
         if (Array.isArray(directed.scenes) && directed.scenes.length > 0) {
           reel.scenes = directed.scenes.map((s) => ({
@@ -377,23 +406,85 @@ export async function analyzePodcastForViralReels({
             .filter((c) => c.at >= 0 && c.at <= reel.duration);
         }
       } catch (err) {
-        console.warn(`Pass 2 Director skipped on clip ${idx + 1}, using calibrated storyboard:`, err);
+        console.warn(`Pass 2 Director fallback on clip ${idx + 1}:`, err);
       } finally {
         directedCount++;
-        onProgress(50 + Math.round((directedCount / baseReels.length) * 45), `Directed clip ${directedCount}/${baseReels.length} word-by-word...`);
+        onProgress(50 + Math.round((directedCount / baseReels.length) * 45), `Directed clip ${directedCount}/${baseReels.length}...`);
       }
-    })
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, baseReels.length) }, () => runDirectorWorker()));
 
-  onProgress(100, `Ready! ${baseReels.length} clips fully directed word-by-word.`);
+  // Save clean snapshot for Reset button
+  baseReels.forEach((r) => {
+    r._originalSnapshot = JSON.stringify(r);
+  });
+
+  onProgress(100, `Complete! ${baseReels.length} uniquely directed reels ready.`);
   return {
     podcastTone: pass1.podcastTone || {
-      tone: 'High-Retention Conversational Podcast',
-      pacing: 'Editorial 1-Speaker Active Cuts',
-      summary: '5 distinct 20–32s stories directed word-by-word.',
+      tone: 'Conversational Podcast',
+      pacing: 'Active Single-Speaker Cuts',
+      detectedLanguage: captionLanguage,
+      summary: '5 complete mini-stories extracted across the full episode.',
     },
     reels: baseReels,
   };
+}
+
+/**
+ * Re-run Pass 2 Creative Director for a single selected clip (used by Clip Review "Regenerate" button).
+ */
+export async function regenerateSingleClipDirector({
+  reel,
+  provider,
+  apiKey,
+  useVercelApi,
+  captionLanguage = 'roman',
+  creativePrefs = loadCreativePreferences(),
+}) {
+  if (!reel || !reel.words?.length) throw new Error('Clip has no words to re-direct.');
+  if (provider === 'local' || (!apiKey && !useVercelApi)) {
+    throw new Error('Configure a cloud AI key (Groq / Gemini / Claude) to regenerate with AI.');
+  }
+
+  const indexedScript = reel.words.map((w, wi) => `[${wi} @ ${w.start.toFixed(2)}s] ${w.word}`).join('\n');
+  const pass2Prompt = buildPass2DirectorPrompt(captionLanguage, creativePrefs, reel.personality);
+  const directed = await callLlmJson({
+    provider,
+    apiKey,
+    useVercelApi,
+    systemPrompt: pass2Prompt,
+    userPrompt: `REGENERATE CREATIVE DIRECTION WITH FRESH PACING.\nCLIP TITLE: ${reel.title}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+  });
+
+  if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
+    const map = new Map(directed.normalizedWords.map((nw) => [Number(nw.i), String(nw.w || '').trim()]));
+    reel.words = reel.words.map((orig, wi) => ({ ...orig, word: map.get(wi) || orig.word }));
+  }
+  if (Array.isArray(directed.emphasisWords) && directed.emphasisWords.length > 0) {
+    reel.emphasisWords = detectEmphasisWords(reel.words, directed.emphasisWords);
+  }
+  if (directed.musicMood) reel.musicMood = directed.musicMood;
+  if (Array.isArray(directed.scenes) && directed.scenes.length > 0) {
+    reel.scenes = directed.scenes.map((s) => ({
+      ...s,
+      visualMode: VISUAL_MODES.some((v) => v.id === s.visualMode) ? s.visualMode : 'speaker-only',
+      speakerFocus: s.speakerFocus || 'auto',
+      cropTightness: s.cropTightness || 'medium',
+      transition: s.transition || 'hard-cut',
+      sfx: s.sfx || 'none',
+      brollQuery: s.brollQuery || '',
+      displayKeyword: s.displayKeyword || '',
+      bullets: Array.isArray(s.bullets) ? s.bullets : [],
+    }));
+  }
+  if (Array.isArray(directed.sfxCues) && directed.sfxCues.length > 0) {
+    reel.sfxCues = directed.sfxCues
+      .map((c) => ({ at: Number(c.at) || 0, type: c.type || 'soft-pop' }))
+      .filter((c) => c.at >= 0 && c.at <= reel.duration);
+  }
+  return reel;
 }
 
 export function extractWordsForRange(segments, startSec, endSec) {
@@ -417,29 +508,34 @@ export function extractWordsForRange(segments, startSec, endSec) {
 export function detectEmphasisWords(words = [], explicitList = []) {
   const set = new Set((explicitList || []).map((w) => w.toLowerCase().replace(/[^\w]/g, '')).filter(Boolean));
   if (set.size === 0) {
-    const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|viral|mindset|goal|succeed|galti|sabse|kyunki|paisa|mehnat|asli)$/i;
+    const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|mindset|goal|succeed|galti|sabse|kyunki|paisa|mehnat|asli)$/i;
     for (const w of words) {
       const clean = w.word.toLowerCase().replace(/[^\w]/g, '');
-      if (powerRegex.test(clean) || clean.length >= 8) {
-        set.add(clean);
-      }
+      if (powerRegex.test(clean) || clean.length >= 8) set.add(clean);
     }
   }
   return Array.from(set).slice(0, 10);
 }
 
-export function hydrateReelsWithWords(reels, segments) {
+export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreativePreferences()) {
+  const personalities = EDITING_PERSONALITIES.map((p) => p.id);
+
   return reels.slice(0, 5).map((reel, idx) => {
     const startSec = Math.max(0, Number(reel.startSec) || 0);
     const rawEnd = Number(reel.endSec) || startSec + 25;
-    const endSec = Math.max(startSec + 16, Math.min(startSec + 34, rawEnd));
+    const endSec = Math.max(startSec + 15, Math.min(startSec + 36, rawEnd));
     const duration = endSec - startSec;
     const words = extractWordsForRange(segments, startSec, endSec);
+    const originalTranscript = words.map((w) => w.word).join(' ');
     const emphasisWords = detectEmphasisWords(words, reel.emphasisWords);
+    const personality = EDITING_PERSONALITIES.some((p) => p.id === reel.personality)
+      ? reel.personality
+      : personalities[idx % personalities.length];
+
     const scenes =
       Array.isArray(reel.scenes) && reel.scenes.length > 0
         ? reel.scenes
-        : buildEditorialStoryboard(duration, reel.hookOverlay || reel.title, reel.category || 'Curiosity Hook', idx);
+        : buildEditorialStoryboard(duration, reel.mainHook || reel.title, reel.category || 'Storytelling', idx, creativePrefs);
 
     const sfxCues =
       Array.isArray(reel.sfxCues) && reel.sfxCues.length > 0
@@ -448,24 +544,33 @@ export function hydrateReelsWithWords(reels, segments) {
 
     return {
       id: reel.id || `reel-${idx + 1}`,
-      title: reel.title || `Podcast Clip #${idx + 1}`,
-      hookOverlay: (reel.hookOverlay || reel.title || 'THE TRUTH NOBODY SAYS').toUpperCase(),
-      category: reel.category || 'Curiosity Hook',
+      title: reel.title || `Clip #${idx + 1}`,
+      hookOverlay: (reel.mainHook || reel.hookOverlay || reel.title || '').toUpperCase(),
+      category: reel.category || 'Storytelling',
+      personality,
+      musicMood: 'editorial',
+      originalTranscript,
+      contextSummary: reel.contextSummary || reel.problemSolved || '',
+      whySelected: reel.whySelected || '',
+      viewerValue: reel.viewerValue || reel.problemSolved || '',
+      retentionReason: reel.retentionReason || '',
+      suggestedAudience: reel.suggestedAudience || 'General podcast & growth audience',
+      viralAssessment: reel.viralAssessment || 'Strong standalone narrative arc with clear takeaway.',
       emphasisWords,
       accentColor: '#3B82F6',
       highlightColor: '#38BDF8',
       hostLeftPan: -56,
       guestRightPan: 56,
-      problemSolved: reel.problemSolved || 'Solves a real mindset or practical problem in 25 seconds.',
-      whySelected: reel.whySelected || 'Selected across the full podcast timeline for strong narrative payoff.',
-      viralScore: Math.min(99, Math.max(85, Number(reel.viralScore) || 96 - idx)),
       startSec,
       endSec,
       duration,
       seo: reel.seo || {
-        reelTitle: `${reel.title} | Podcast Breakdown`,
-        caption: `${reel.hookOverlay}\n\nSave this & share with someone who needs to hear it 👇`,
-        hashtags: '#podcastclips #mindset #growth #reelsinstagram #viralreels',
+        title: reel.title,
+        keywords: '',
+        instagramCaption: reel.mainHook || reel.title,
+        facebookCaption: reel.mainHook || reel.title,
+        tiktokCaption: reel.mainHook || reel.title,
+        hashtags: '#podcast #reels',
       },
       scenes,
       sfxCues,
@@ -475,25 +580,20 @@ export function hydrateReelsWithWords(reels, segments) {
   });
 }
 
-export function buildEditorialStoryboard(duration, hookText, category, variantIdx = 0) {
+export function buildEditorialStoryboard(duration, hookText, category, variantIdx = 0, prefs = loadCreativePreferences()) {
   const b1 = Number(Math.min(4.0, duration * 0.16).toFixed(1));
   const b2 = Number((duration * 0.44).toFixed(1));
   const b3 = Number((duration * 0.74).toFixed(1));
   const end = Number(duration.toFixed(1));
 
-  const midModes = ['cinema-quote-card', 'broll-cutaway', 'kinetic-data-arc', 'speaker-takeaway', 'broll-cutaway'];
-  const midMode = midModes[variantIdx % midModes.length];
-  const brollQueries = [
-    'person working late night laptop',
-    'city street night silhouette walking',
-    'entrepreneur studio desk coffee',
-    'creative studio editing desk',
-    'sunrise city skyline cinematic',
-  ];
+  const useMinimalGraphics = prefs.motionRestraint === 'minimal';
+  const midMode = useMinimalGraphics
+    ? 'speaker-only'
+    : ['cinema-quote-card', 'broll-cutaway', 'kinetic-data-arc', 'speaker-takeaway', 'speaker-only'][variantIdx % 5];
 
   return [
     {
-      label: 'HOOK (SPEAKER)',
+      label: 'OPENING HOOK',
       startOffset: 0,
       endOffset: b1,
       visualMode: 'speaker-only',
@@ -504,44 +604,44 @@ export function buildEditorialStoryboard(duration, hookText, category, variantId
       brollQuery: '',
       displayKeyword: '',
       bullets: [],
-      what: 'Tight single-speaker close-up centered on Host + clean editorial opener',
-      how: 'Auto-crops left speaker to dead-center 9:16; no listener distraction',
-      why: 'Immediate eye contact + sharp curiosity statement stops the scroll',
+      what: 'Tight single-speaker close-up on the opening claim',
+      how: 'Centers active speaker immediately with clean lower-third subtitles',
+      why: 'Creates instant eye-contact and curiosity without graphic spam',
     },
     {
-      label: 'VISUAL B-ROLL',
+      label: 'CONTEXT',
       startOffset: b1,
       endOffset: b2,
-      visualMode: 'broll-cutaway',
+      visualMode: prefs.brollDensity === 'minimal' ? 'speaker-only' : 'broll-cutaway',
       speakerFocus: 'guest-right',
       cropTightness: 'medium',
       transition: 'whip-pan',
       sfx: 'camera-shutter',
-      brollQuery: brollQueries[variantIdx % brollQueries.length],
-      displayKeyword: category === 'Humor / Laugh' ? 'Plot Twist' : 'Context',
+      brollQuery: 'focused entrepreneur workspace cinematic',
+      displayKeyword: 'Context',
       bullets: [],
-      what: 'Pexels portrait B-roll cutaway matching spoken story',
-      how: 'Transitions cleanly into contextual visual for ~5s with editorial subtitles',
-      why: 'Resets visual attention right before the 4-second drop-off point',
+      what: 'Supports spoken context with brief B-roll or speaker switch',
+      how: 'Short visual cutaway before returning to the speaker',
+      why: 'Maintains visual pacing past the 4-second retention drop',
     },
     {
-      label: 'KEY METAPHOR BEAT',
+      label: 'CORE INSIGHT',
       startOffset: b2,
       endOffset: b3,
       visualMode: midMode,
       speakerFocus: 'auto',
       cropTightness: 'medium',
       transition: 'smooth-zoom',
-      sfx: 'riser',
-      brollQuery: brollQueries[(variantIdx + 1) % brollQueries.length],
-      displayKeyword: hookText.split(/\s+/).slice(0, 2).join(' ') || 'Next Level',
-      bullets: ['Stop guessing early', 'Focus on 1 bottleneck', 'Play the long game'],
-      what: 'Original Black & Blue kinetic editorial sequence illustrating core insight',
-      how: 'Clean high-contrast typography + subtle RGB micro-split without AI clutter',
-      why: 'Turns spoken insight into a memorable visual anchor people save & share',
+      sfx: 'soft-pop',
+      brollQuery: 'city skyline night lights',
+      displayKeyword: hookText.split(/\s+/).slice(0, 2).join(' ') || 'Key Shift',
+      bullets: ['Identify root cause', 'Remove distraction', 'Execute consistently'],
+      what: 'Highlights the central turning point of the clip',
+      how: 'Restrained visual beat reinforcing the key phrase',
+      why: 'Helps viewers remember and share the core lesson',
     },
     {
-      label: 'PAYOFF CLOSE',
+      label: 'PAYOFF',
       startOffset: b3,
       endOffset: end,
       visualMode: 'speaker-only',
@@ -552,124 +652,9 @@ export function buildEditorialStoryboard(duration, hookText, category, variantId
       brollQuery: '',
       displayKeyword: '',
       bullets: [],
-      what: 'Tight centered close-up on the active speaker delivering the final punchline',
-      how: 'Low-end impact hit + emphasized power-word highlight in subtitles',
-      why: 'Clean human emotional finish drives replays and comments',
+      what: 'Returns to tight active-speaker close-up for conclusion',
+      how: 'Subtle punch-in + soft bass impact on the closing sentence',
+      why: 'Delivers human emotional closure and encourages replays',
     },
   ];
-}
-
-export function runLocalCuriosityAnalyzer(segments, totalDuration = 0) {
-  const fullText = segments.map((s) => s.text).join(' ');
-  const tone = detectPodcastTone(fullText);
-
-  const patterns = [
-    { re: /\b(secret|nobody tells|truth is|actually|mistake|wrong|stop|never|lie|myth|galti|sach|asli)\b/i, weight: 24, category: 'Contrarian Truth', problem: 'Exposes a counter-intuitive truth that challenges common beliefs.' },
-    { re: /\b(how to|fix|solve|problem|struggling|stuck|reason why|rule|step|framework|money|focus|career|kaise|tariqa)\b/i, weight: 21, category: 'Problem Solver', problem: 'Gives a clear 25-second solution to a real audience bottleneck.' },
-    { re: /\b(funny|laugh|crazy|insane|literally|bro|hilarious|accidentally|embarrassing|ego|haha|bhai|yaar)\b/i, weight: 20, category: 'Humor / Laugh', problem: 'Relatable comedic story engineered for friend tags and shares.' },
-    { re: /\b(wait|imagine|what if|why do|have you ever|listen|99%|90%|million|crore|lakh|suno|dekho)\b|\?/i, weight: 18, category: 'Curiosity Hook', problem: 'Opens a strong curiosity loop right from the first sentence.' },
-  ];
-
-  const maxTime = totalDuration || segments[segments.length - 1]?.end || 3600;
-  const zoneCount = 5;
-  const zoneSize = maxTime / zoneCount;
-  const picked = [];
-
-  for (let z = 0; z < zoneCount; z++) {
-    const zStart = z * zoneSize;
-    const zEnd = (z + 1) * zoneSize;
-    let zoneSegs = segments.filter((s) => s.start >= zStart && s.start < zEnd);
-    if (!zoneSegs.length) zoneSegs = segments;
-
-    let best = null;
-    for (let i = 0; i < zoneSegs.length; i++) {
-      const startSec = zoneSegs[i].start;
-      const globalIdx = segments.indexOf(zoneSegs[i]);
-      let endIdx = globalIdx;
-      while (endIdx + 1 < segments.length && segments[endIdx + 1].end - startSec <= 27) endIdx++;
-      const endSec = Math.min(startSec + 30, Math.max(startSec + 20, segments[endIdx].end));
-      const windowText = segments.slice(globalIdx, endIdx + 1).map((s) => s.text).join(' ');
-      const firstSentence = zoneSegs[i].text;
-
-      let score = 76;
-      let cat = 'Curiosity Hook';
-      let prob = 'Strong standalone highlight extracted from this episode chapter.';
-      for (const p of patterns) {
-        if (p.re.test(firstSentence)) {
-          score += p.weight;
-          cat = p.category;
-          prob = p.problem;
-        } else if (p.re.test(windowText)) {
-          score += Math.round(p.weight * 0.55);
-        }
-      }
-      if (!best || score > best.score) {
-        best = { startSec, endSec, score: Math.min(98, score), category: cat, problemSolved: prob, firstSentence };
-      }
-    }
-    if (best && !picked.some((p) => Math.abs(p.startSec - best.startSec) < 8)) picked.push(best);
-  }
-
-  for (let i = 0; i < segments.length && picked.length < 5; i++) {
-    const s = segments[i];
-    if (!picked.some((p) => Math.abs(p.startSec - s.start) < 8)) {
-      picked.push({
-        startSec: s.start,
-        endSec: Math.min(maxTime, Math.max(s.start + 22, s.end)),
-        score: 86 - picked.length,
-        category: 'Curiosity Hook',
-        problemSolved: 'Standalone curiosity & retention highlight.',
-        firstSentence: s.text,
-      });
-    }
-  }
-
-  const rawReels = picked.slice(0, 5).map((c, idx) => {
-    const words = c.firstSentence.replace(/[^\w\s?']/g, '').split(/\s+/).filter(Boolean);
-    const title = words.slice(0, 6).join(' ') || `Episode Clip #${idx + 1}`;
-    const hookOverlay = words.slice(0, 7).join(' ').toUpperCase() || 'NOBODY TALKS ABOUT THIS';
-    const dur = c.endSec - c.startSec;
-
-    return {
-      id: `reel-${idx + 1}`,
-      title,
-      hookOverlay,
-      category: c.category,
-      problemSolved: c.problemSolved,
-      whySelected: `Chapter #${idx + 1} (${formatTimecode(c.startSec)}) — matches "${tone.tone}" with bespoke AE pacing.`,
-      viralScore: c.score,
-      startSec: Number(c.startSec.toFixed(2)),
-      endSec: Number(c.endSec.toFixed(2)),
-      scenes: buildEditorialStoryboard(dur, hookOverlay, c.category, idx),
-      seo: {
-        reelTitle: `${title} | Podcast Clip`,
-        caption: `${c.firstSentence.slice(0, 115)}...\n\nSave this & tag someone who needs to see it 👇`,
-        hashtags: '#podcastclips #reels #mindset #growth #viralreels',
-      },
-    };
-  });
-
-  return { podcastTone: tone, reels: hydrateReelsWithWords(rawReels, segments) };
-}
-
-function detectPodcastTone(fullText) {
-  if (/\b(funny|laugh|haha|bro|crazy|ego|comedy|joke|bhai|yaar)\b/i.test(fullText) && /\b(business|money|views|growth|secret|paisa)\b/i.test(fullText)) {
-    return {
-      tone: 'Candid Storytelling, Humor & Practical Growth',
-      pacing: 'Active 1-Speaker Close-Ups + Original Motion Beats',
-      summary: 'Blends relatable Hinglish/English humor with sharp lessons — uses tight speaker centering, Pexels cutaways & clean takeaway bullets.',
-    };
-  }
-  if (/\b(money|startup|business|revenue|career|invest|market|sales)\b/i.test(fullText)) {
-    return {
-      tone: 'Tactical Business & Mindset Masterclass',
-      pacing: 'Tight Documentary Cuts + B-Roll',
-      summary: 'High-authority practical insights — pairs tight speaker close-ups with contextual B-roll and clean serif typography.',
-    };
-  }
-  return {
-    tone: 'Deep Conversational Podcast & Curiosity Hooks',
-    pacing: 'Single-Speaker Focused Storytelling',
-    summary: 'Balanced mix of curiosity gaps, problem-solving insights, and authentic emotional moments.',
-  };
 }
