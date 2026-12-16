@@ -129,7 +129,8 @@ export async function transcribeChunksWithGroq({
 }) {
   const results = new Array(chunks.length);
   let completed = 0;
-  const CONCURRENCY = 3;
+  // Keep concurrency gentle (1-2) to respect Groq free-tier RPM/audio-per-minute limits
+  const CONCURRENCY = chunks.length > 10 ? 1 : 2;
   let nextIdx = 0;
 
   let whisperPrompt =
@@ -144,42 +145,74 @@ export async function transcribeChunksWithGroq({
     whisperLang = 'hi';
   }
 
+  const sendChunk = async (chunk, i, modelName) => {
+    const form = new FormData();
+    form.append('file', chunk.blob, chunk.filename || `chunk_${i}.wav`);
+    form.append('model', modelName);
+    form.append('response_format', 'verbose_json');
+    form.append('temperature', '0');
+    form.append('prompt', whisperPrompt);
+    if (whisperLang !== 'auto') form.append('language', whisperLang);
+    form.append('timestamp_granularities[]', 'word');
+    form.append('timestamp_granularities[]', 'segment');
+
+    if (useVercelApi) {
+      if (groqKey) form.append('apiKey', groqKey);
+      return fetch('/api/transcribe', { method: 'POST', body: form });
+    }
+    return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: form,
+    });
+  };
+
   async function worker() {
     while (nextIdx < chunks.length) {
       const i = nextIdx++;
       const chunk = chunks[i];
-      const form = new FormData();
-      form.append('file', chunk.blob, chunk.filename || `chunk_${i}.wav`);
-      form.append('model', 'whisper-large-v3-turbo');
-      form.append('response_format', 'verbose_json');
-      form.append('temperature', '0');
-      form.append('prompt', whisperPrompt);
-      if (whisperLang !== 'auto') form.append('language', whisperLang);
-      form.append('timestamp_granularities[]', 'word');
-      form.append('timestamp_granularities[]', 'segment');
+      let res = null;
+      let modelOrder = ['whisper-large-v3-turbo', 'whisper-large-v3'];
 
-      let res;
-      if (useVercelApi) {
-        if (groqKey) form.append('apiKey', groqKey);
-        res = await fetch('/api/transcribe', { method: 'POST', body: form });
-      } else {
-        res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${groqKey}` },
-          body: form,
-        });
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const modelName = modelOrder[attempt % modelOrder.length];
+        res = await sendChunk(chunk, i, modelName);
+
+        if (res.ok) break;
+
+        if (res.status === 429) {
+          const errBody = await res.text();
+          const retryHeader = Number(res.headers.get('retry-after')) || 0;
+          const matchSec = errBody.match(/try again in\s*([\d.]+)s/i);
+          const waitSec = Math.min(65, Math.max(4, Math.ceil(retryHeader || (matchSec ? Number(matchSec[1]) : 12))));
+          onProgress(
+            Math.round((completed / chunks.length) * 100),
+            `Groq rate limit on chunk ${i + 1}/${chunks.length} — waiting ${waitSec}s & switching Whisper queue...`
+          );
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          continue;
+        }
+
+        // Non-429 error: fail cleanly
+        const errText = await res.text();
+        throw new Error(`Transcription failed on chunk ${i + 1}: ${errText.slice(0, 180)}`);
       }
 
-      if (!res.ok) {
-        throw new Error(`Transcription failed on chunk ${i + 1}: ${(await res.text()).slice(0, 180)}`);
+      if (!res || !res.ok) {
+        throw new Error(`Rate limit persisted on chunk ${i + 1} after retries. Please wait 60s and click Retry.`);
       }
 
       results[i] = { data: await res.json(), offset: chunk.startSec || 0, endFallback: chunk.endSec };
       completed++;
       onProgress(
         Math.round((completed / chunks.length) * 100),
-        `Transcribing chunk ${completed}/${chunks.length} (${formatTimecode(chunk.endSec)})`
+        `Transcribed chunk ${completed}/${chunks.length} (${formatTimecode(chunk.endSec)})`
       );
+
+      // Gentle 1.2s pacing between chunks when > 8 chunks to stay under 20 RPM smoothly
+      if (chunks.length > 8 && completed < chunks.length) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
     }
   }
 
