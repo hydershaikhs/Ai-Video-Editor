@@ -8,10 +8,12 @@ import {
 import {
   analyzePodcastForViralReels,
   buildEditorialStoryboard,
+  detectEmphasisWords,
   extractWordsForRange,
-  PINTEREST_TEMPLATES,
   transcribeChunksWithGroq,
+  VISUAL_MODES,
 } from './ai-engine.js';
+import { BRollManager } from './broll-engine.js';
 import { ReelCanvasRenderer } from './canvas-renderer.js';
 import {
   DEMO_PODCAST_DURATION,
@@ -27,7 +29,7 @@ import {
 import { CinemaSoundEngine } from './sound-design.js';
 import { ActiveSpeakerTracker } from './speaker-tracker.js';
 
-const STORAGE_KEY = 'ai_video_editor_blackblue_v3';
+const STORAGE_KEY = 'ai_video_editor_blackblue_v4';
 
 const state = {
   mediaFile: null,
@@ -47,17 +49,18 @@ const state = {
   isExporting: false,
   activeRightTab: 'storyboard',
   previewAudioCtx: null,
-  serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false },
+  serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false, hasPexels: false },
   config: {
-    provider: 'groq', // 'groq' | 'gemini' | 'claude' | 'local'
+    provider: 'groq',
     geminiKey: '',
     groqKey: '',
     claudeKey: '',
+    pexelsKey: '',
     useVercelApi: true,
     accentColor: '#3B82F6',
-    fontSize: 62,
+    highlightColor: '#38BDF8',
+    fontSize: 60,
     enableZoom: true,
-    enableGraphics: true,
     enableSfx: true,
     enableProgressBar: true,
     exportRes: '1080x1920',
@@ -68,6 +71,7 @@ const el = {};
 let renderer = null;
 const speakerTracker = new ActiveSpeakerTracker();
 const sfxEngine = new CinemaSoundEngine();
+const brollManager = new BRollManager();
 
 document.addEventListener('DOMContentLoaded', async () => {
   cacheElements();
@@ -75,7 +79,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderer = new ReelCanvasRenderer(el.previewCanvas);
   bindEvents();
   syncControlsFromConfig();
-  renderTemplateGallery();
   await detectServerCapabilities();
   loadDemoPodcast(false);
 });
@@ -84,9 +87,7 @@ async function detectServerCapabilities() {
   if (location.protocol === 'file:') return;
   try {
     const res = await fetch('/api/status');
-    if (res.ok) {
-      state.serverCapabilities = await res.json();
-    }
+    if (res.ok) state.serverCapabilities = await res.json();
   } catch {}
 }
 
@@ -115,15 +116,12 @@ function cacheElements() {
     'timecodeDisplay',
     'safeZoneBtn',
     'muteBtn',
-    'templateGallery',
-    'activeTemplateName',
     'hostLeftPanInput',
     'guestRightPanInput',
     'hostPanVal',
     'guestPanVal',
-    'captionStyleSelect',
-    'hookStyleSelect',
     'accentColorInput',
+    'highlightColorInput',
     'fontSizeInput',
     'trimStartMinus',
     'trimStartPlus',
@@ -131,7 +129,6 @@ function cacheElements() {
     'trimEndPlus',
     'trimRangeBadge',
     'toggleZoom',
-    'toggleGraphics',
     'toggleSfx',
     'toggleProgress',
     'tabStoryboardBtn',
@@ -148,6 +145,7 @@ function cacheElements() {
     'seoCaptionInput',
     'seoHashtagsInput',
     'copySeoBtn',
+    'emphasisWordsInput',
     'captionsEditorTextarea',
     'applyCaptionsBtn',
     'exportResSelect',
@@ -161,6 +159,7 @@ function cacheElements() {
     'providerSelect',
     'geminiKeyInput',
     'groqKeyInput',
+    'pexelsKeyInput',
     'claudeKeyInput',
     'useVercelApiCheck',
     'transcriptModal',
@@ -189,13 +188,14 @@ function syncControlsFromConfig() {
   el.providerSelect.value = state.config.provider;
   el.geminiKeyInput.value = state.config.geminiKey;
   el.groqKeyInput.value = state.config.groqKey;
+  el.pexelsKeyInput.value = state.config.pexelsKey;
   el.claudeKeyInput.value = state.config.claudeKey;
   el.useVercelApiCheck.checked = state.config.useVercelApi;
 
   el.accentColorInput.value = state.config.accentColor;
+  el.highlightColorInput.value = state.config.highlightColor;
   el.fontSizeInput.value = state.config.fontSize;
   el.toggleZoom.checked = state.config.enableZoom;
-  el.toggleGraphics.checked = state.config.enableGraphics;
   el.toggleSfx.checked = state.config.enableSfx;
   el.toggleProgress.checked = state.config.enableProgressBar;
   el.exportResSelect.value = state.config.exportRes;
@@ -222,19 +222,24 @@ function bindEvents() {
   el.loadDemoBtn.addEventListener('click', () => loadDemoPodcast(true));
   el.openSettingsBtn.addEventListener('click', () => el.settingsModal.classList.remove('hidden'));
   el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
-  el.saveSettingsBtn.addEventListener('click', () => {
+  el.saveSettingsBtn.addEventListener('click', async () => {
     state.config.geminiKey = el.geminiKeyInput.value.trim();
     state.config.groqKey = el.groqKeyInput.value.trim();
+    state.config.pexelsKey = el.pexelsKeyInput.value.trim();
     state.config.claudeKey = el.claudeKeyInput.value.trim();
     state.config.useVercelApi = el.useVercelApiCheck.checked;
+
     let chosenProvider = el.providerSelect.value;
     if (chosenProvider === 'local' && state.config.groqKey) chosenProvider = 'groq';
     else if (chosenProvider === 'local' && state.config.geminiKey) chosenProvider = 'gemini';
     state.config.provider = chosenProvider;
     el.providerSelect.value = chosenProvider;
+
     saveConfig();
     el.settingsModal.classList.add('hidden');
-    setStatus(100, `AI Engine saved: ${state.config.provider.toUpperCase()} ready!`);
+    setStatus(100, `Saved! Engine: ${state.config.provider.toUpperCase()} • Refreshing B-roll...`);
+    await prefetchAllBRoll();
+    drawCurrentFrame();
   });
 
   el.openTranscriptBtn.addEventListener('click', () => el.transcriptModal.classList.remove('hidden'));
@@ -266,7 +271,6 @@ function bindEvents() {
     el.muteBtn.textContent = el.hiddenMediaVideo.muted ? '🔇 Muted' : '🔊 Audio On';
   });
 
-  // Two-speaker Left/Right center calibration
   el.hostLeftPanInput.addEventListener('input', (e) => {
     const reel = getActiveReel();
     if (!reel) return;
@@ -283,20 +287,17 @@ function bindEvents() {
     drawCurrentFrame();
   });
 
-  el.captionStyleSelect.addEventListener('change', (e) => {
-    const reel = getActiveReel();
-    if (reel) reel.captionStyle = e.target.value;
-    drawCurrentFrame();
-  });
-  el.hookStyleSelect.addEventListener('change', (e) => {
-    const reel = getActiveReel();
-    if (reel) reel.hookStyle = e.target.value;
-    drawCurrentFrame();
-  });
   el.accentColorInput.addEventListener('input', (e) => {
     state.config.accentColor = e.target.value;
     const reel = getActiveReel();
     if (reel) reel.accentColor = e.target.value;
+    saveConfig();
+    drawCurrentFrame();
+  });
+  el.highlightColorInput.addEventListener('input', (e) => {
+    state.config.highlightColor = e.target.value;
+    const reel = getActiveReel();
+    if (reel) reel.highlightColor = e.target.value;
     saveConfig();
     drawCurrentFrame();
   });
@@ -313,11 +314,6 @@ function bindEvents() {
 
   el.toggleZoom.addEventListener('change', (e) => {
     state.config.enableZoom = e.target.checked;
-    saveConfig();
-    drawCurrentFrame();
-  });
-  el.toggleGraphics.addEventListener('change', (e) => {
-    state.config.enableGraphics = e.target.checked;
     saveConfig();
     drawCurrentFrame();
   });
@@ -362,19 +358,23 @@ function bindEvents() {
       await navigator.clipboard.writeText(text);
       el.copySeoBtn.textContent = '✓ Copied SEO Pack!';
       setTimeout(() => (el.copySeoBtn.textContent = '📋 Copy Title + Caption + Hashtags'), 1800);
-    } catch {
-      setStatus(100, 'Copy failed — please select and copy from the fields.');
-    }
+    } catch {}
   });
 
   el.applyCaptionsBtn.addEventListener('click', () => {
     const reel = getActiveReel();
     if (!reel) return;
     const text = el.captionsEditorTextarea.value.trim();
-    if (!text) return;
-    reel.words = interpolateWords(text, 0, reel.duration);
+    const emphRaw = el.emphasisWordsInput.value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (text) {
+      reel.words = interpolateWords(text, 0, reel.duration);
+    }
+    reel.emphasisWords = detectEmphasisWords(reel.words, emphRaw);
     drawCurrentFrame();
-    setStatus(100, 'Updated subtitles cleanly!');
+    setStatus(100, 'Updated script & highlighted power words!');
   });
 
   el.exportResSelect.addEventListener('change', (e) => {
@@ -396,41 +396,6 @@ function bindEvents() {
   });
 }
 
-function renderTemplateGallery() {
-  const activeReel = getActiveReel();
-  el.templateGallery.innerHTML = '';
-
-  PINTEREST_TEMPLATES.forEach((tpl) => {
-    const isActive = activeReel?.templateId === tpl.id;
-    const btn = document.createElement('button');
-    btn.className = `text-left p-2 rounded-xl border transition ${
-      isActive
-        ? 'bg-blue-600/25 border-blue-400 text-white shadow-sm shadow-blue-500/25'
-        : 'bg-black/40 border-white/10 text-slate-300 hover:border-blue-500/40'
-    }`;
-    btn.innerHTML = `
-      <div class="text-[11px] font-bold truncate">${escapeHtml(tpl.name)}</div>
-      <div class="text-[9px] text-sky-300 truncate">${escapeHtml(tpl.badge)}</div>
-    `;
-    btn.title = tpl.desc;
-    btn.addEventListener('click', () => {
-      const reel = getActiveReel();
-      if (!reel) return;
-      reel.templateId = tpl.id;
-      reel.cropMode = tpl.cropMode;
-      reel.captionStyle = tpl.captionStyle;
-      reel.hookStyle = tpl.hookStyle;
-      el.captionStyleSelect.value = tpl.captionStyle;
-      el.hookStyleSelect.value = tpl.hookStyle;
-      el.activeTemplateName.textContent = tpl.name;
-      renderTemplateGallery();
-      renderReelsList();
-      drawCurrentFrame();
-    });
-    el.templateGallery.appendChild(btn);
-  });
-}
-
 function switchRightTab(tab) {
   state.activeRightTab = tab;
   el.panelStoryboard.classList.toggle('hidden', tab !== 'storyboard');
@@ -439,8 +404,8 @@ function switchRightTab(tab) {
 
   [
     [el.tabStoryboardBtn, 'storyboard'],
-    [el.tabSeoBtn, 'seo'],
     [el.tabCaptionsBtn, 'captions'],
+    [el.tabSeoBtn, 'seo'],
   ].forEach(([btn, name]) => {
     const active = tab === name;
     btn.classList.toggle('bg-blue-600', active);
@@ -463,7 +428,7 @@ function adjustTrim(deltaStart, deltaEnd) {
   if (!reel.words.length && el.captionsEditorTextarea.value.trim()) {
     reel.words = interpolateWords(el.captionsEditorTextarea.value.trim(), 0, reel.duration);
   }
-  reel.scenes = buildEditorialStoryboard(reel.duration, reel.hookOverlay, reel.category);
+  reel.scenes = buildEditorialStoryboard(reel.duration, reel.hookOverlay, reel.category, state.activeReelIdx);
   state.clipTime = 0;
 
   if (state.mediaUrl && el.hiddenMediaVideo.src) {
@@ -502,7 +467,7 @@ async function handleMediaUpload(file) {
     const useServerGroq = Boolean(state.config.useVercelApi && state.serverCapabilities.hasGroq);
     const hasGroq = Boolean(state.config.groqKey || useServerGroq);
     if (hasGroq) {
-      setStatus(12, 'Extracting lightweight speech chunks locally...');
+      setStatus(12, 'Extracting compact speech chunks locally...');
       const chunks = await extractAudioChunks(file, state.durationSec, (pct, m) => setStatus(Math.round(pct * 0.4), m));
       const segments = await transcribeChunksWithGroq({
         chunks,
@@ -513,12 +478,11 @@ async function handleMediaUpload(file) {
       state.segments = segments;
       await runViralAnalysis(true);
     } else {
-      // Zero-blocking instant 5-clip timeline extraction even without API key
       state.segments = buildAutoHighlightSegments(state.durationSec);
       await runViralAnalysis(false);
       setStatus(
         100,
-        'Video loaded with 5 auto-sliced clips! For automatic AI speech transcription & viral hooks, add your Groq key in ⚙ AI Keys (or Vercel GROQ_API_KEY).'
+        'Video loaded with 5 auto-edited reels! Add your Groq key in ⚙ AI & Pexels Keys for automatic speech transcription & AI storyboarding.'
       );
     }
   } catch (err) {
@@ -530,21 +494,16 @@ function buildAutoHighlightSegments(durationSec) {
   const total = Math.max(150, durationSec || 1800);
   const zones = [0.08, 0.28, 0.48, 0.68, 0.85];
   const sampleLines = [
-    'Opening hook highlight from your uploaded podcast episode.',
-    'Key problem-solving insight extracted from the conversation.',
-    'Candid reaction moment ready for split-screen and active cuts.',
-    'Contrarian takeaway from the second half of the episode.',
-    'Strong closing punchline ready for Instagram & TikTok.',
+    'The biggest problem creators face is hiding their real truth in the first three seconds.',
+    'Once you fix this single focus bottleneck everything starts compounding fast.',
+    'Nobody talks about the funny mistake behind every big breakthrough story.',
+    'Here is the secret mindset shift that turns ordinary work into viral growth.',
+    'Stop waiting for permission and execute the long game starting today.',
   ];
   return zones.map((pct, i) => {
     const start = Number((total * pct).toFixed(1));
     const end = Number(Math.min(total, start + 26).toFixed(1));
-    return {
-      start,
-      end,
-      text: sampleLines[i],
-      words: interpolateWords(sampleLines[i], start, end),
-    };
+    return { start, end, text: sampleLines[i], words: interpolateWords(sampleLines[i], start, end) };
   });
 }
 
@@ -552,10 +511,7 @@ async function handleManualTranscriptAnalyze() {
   const raw = el.transcriptTextarea.value.trim();
   if (!raw) return;
   const segments = parseTranscriptText(raw);
-  if (!segments.length) {
-    setStatus(0, 'Could not detect sentences in transcript.');
-    return;
-  }
+  if (!segments.length) return;
   state.segments = segments;
   if (!state.mediaUrl) {
     state.podcastTitle = 'Podcast Transcript Analysis';
@@ -580,7 +536,7 @@ async function loadDemoPodcast(notify = true) {
   state.segments = getDemoTranscriptSegments();
 
   el.podcastTitleBadge.textContent = DEMO_PODCAST_TITLE;
-  el.podcastDurationBadge.textContent = '02:45:00 • 2-Speaker Demo';
+  el.podcastDurationBadge.textContent = '02:45:00 • Demo Studio';
   await runViralAnalysis(notify);
 }
 
@@ -602,9 +558,7 @@ async function runViralAnalysis(showStatus = true) {
         (provider === 'gemini' && state.serverCapabilities.hasGemini) ||
         (provider === 'claude' && state.serverCapabilities.hasClaude));
 
-    if (!apiKey && !serverCanRun) {
-      provider = 'local';
-    }
+    if (!apiKey && !serverCanRun) provider = 'local';
 
     const result = await analyzePodcastForViralReels({
       segments: state.segments,
@@ -612,7 +566,6 @@ async function runViralAnalysis(showStatus = true) {
       apiKey,
       useVercelApi: serverCanRun && !apiKey,
       durationSec: state.durationSec,
-      preferredTemplate: 'auto-unique',
       onProgress: (pct, msg) => {
         if (showStatus) setStatus(pct, msg);
       },
@@ -623,13 +576,14 @@ async function runViralAnalysis(showStatus = true) {
     state.activeReelIdx = 0;
     state.clipTime = 0;
     updateToneCard();
+    await prefetchAllBRoll();
     renderReelsList();
     selectReel(0);
     if (showStatus) {
-      setStatus(100, `Done! Extracted ${result.reels.length} unique 20–32s clips across the full episode.`);
+      setStatus(100, `Done! Generated ${result.reels.length} ready-made reels with single-speaker centering, B-roll & AE beats.`);
     }
   } catch (err) {
-    setStatus(0, `AI Notice: ${err.message} — Using Local Episode Analyzer.`);
+    setStatus(0, `AI Notice: ${err.message} — Using Local Editorial Engine.`);
     const fallback = await analyzePodcastForViralReels({
       segments: state.segments,
       provider: 'local',
@@ -641,6 +595,14 @@ async function runViralAnalysis(showStatus = true) {
     renderReelsList();
     selectReel(0);
   }
+}
+
+async function prefetchAllBRoll() {
+  const useVercel = Boolean(state.config.useVercelApi && state.serverCapabilities.hasPexels);
+  await brollManager.prefetchForReels(state.reels, {
+    pexelsKey: state.config.pexelsKey,
+    useVercelApi: useVercel,
+  });
 }
 
 function updateToneCard() {
@@ -659,7 +621,6 @@ function renderReelsList() {
   el.reelsList.innerHTML = '';
 
   state.reels.forEach((reel, idx) => {
-    const tpl = PINTEREST_TEMPLATES.find((t) => t.id === reel.templateId);
     const card = document.createElement('div');
     card.className = `reel-card rounded-xl p-3 cursor-pointer ${idx === state.activeReelIdx ? 'active' : ''}`;
     card.innerHTML = `
@@ -672,9 +633,9 @@ function renderReelsList() {
         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-sky-300 border border-blue-500/30">${reel.viralScore} Viral</span>
       </div>
       <h4 class="text-xs sm:text-sm font-semibold text-white leading-snug mb-1">${escapeHtml(reel.title)}</h4>
-      <div class="text-[10px] text-sky-400/90 mb-1.5 font-medium">🎨 ${escapeHtml(tpl?.name || 'Unique Style')} • ${escapeHtml(reel.category)}</div>
+      <p class="text-[11px] text-slate-400 line-clamp-2 mb-2">${escapeHtml(reel.problemSolved)}</p>
       <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/5">
-        <span class="text-[10px] font-mono text-slate-400">${reel.duration.toFixed(0)}s Reel</span>
+        <span class="text-[10px] font-medium text-sky-400 truncate">${escapeHtml(reel.category)} • ${reel.duration.toFixed(0)}s</span>
         <div class="flex items-center gap-1.5 shrink-0">
           <button class="quick-edit-btn text-[10px] px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-200 font-semibold">Edit</button>
           <button class="quick-dl-btn text-[10px] px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold">⬇ Download</button>
@@ -709,7 +670,6 @@ function selectReel(idx) {
 
   speakerTracker.reset(reel.hostLeftPan ?? -56);
   updateClipInspector(reel);
-  renderTemplateGallery();
 
   if (state.mediaUrl && el.hiddenMediaVideo.src) {
     el.hiddenMediaVideo.currentTime = reel.startSec;
@@ -720,15 +680,12 @@ function selectReel(idx) {
 }
 
 function updateClipInspector(reel) {
-  const tpl = PINTEREST_TEMPLATES.find((t) => t.id === reel.templateId);
-  el.activeTemplateName.textContent = tpl?.name || 'Active Speaker Cut';
   el.hookTextInput.value = reel.hookOverlay;
   el.problemSolvedBox.textContent = reel.problemSolved;
   el.whySelectedBox.textContent = reel.whySelected;
 
-  el.captionStyleSelect.value = reel.captionStyle || 'editorial-blue';
-  el.hookStyleSelect.value = reel.hookStyle || 'editorial-glass';
   el.accentColorInput.value = reel.accentColor || state.config.accentColor;
+  el.highlightColorInput.value = reel.highlightColor || state.config.highlightColor;
 
   const hPan = reel.hostLeftPan ?? -56;
   const gPan = reel.guestRightPan ?? 56;
@@ -742,6 +699,7 @@ function updateClipInspector(reel) {
   el.seoTitleInput.value = reel.seo?.reelTitle || '';
   el.seoCaptionInput.value = reel.seo?.caption || '';
   el.seoHashtagsInput.value = reel.seo?.hashtags || '';
+  el.emphasisWordsInput.value = (reel.emphasisWords || []).join(', ');
   el.captionsEditorTextarea.value = (reel.words || []).map((w) => w.word).join(' ');
 
   renderStoryboardPanel(reel);
@@ -750,6 +708,10 @@ function updateClipInspector(reel) {
 function renderStoryboardPanel(reel) {
   el.storyboardContainer.innerHTML = '';
   (reel.scenes || []).forEach((scene, sIdx) => {
+    const modeOptions = VISUAL_MODES.map(
+      (m) => `<option value="${m.id}" ${scene.visualMode === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
+    ).join('');
+
     const div = document.createElement('div');
     div.className = 'rounded-xl bg-[#0f172a]/85 border border-white/10 p-3 space-y-2 hover:border-blue-500/40 transition';
     div.innerHTML = `
@@ -758,47 +720,53 @@ function renderStoryboardPanel(reel) {
           <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/20 text-sky-300 border border-blue-500/30">${escapeHtml(scene.label)}</span>
           <span class="text-[11px] font-mono text-slate-400">${scene.startOffset}s – ${scene.endOffset}s</span>
         </div>
-        <div class="flex items-center gap-2">
-          <label class="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer">
-            <input type="checkbox" ${scene.showGraphic ? 'checked' : ''} class="scene-show-graphic accent-blue-500" />
-            Graphic
-          </label>
-          <button class="jump-scene text-[11px] text-sky-400 hover:underline font-semibold">Jump ▶</button>
-        </div>
+        <button class="jump-scene text-[11px] text-sky-400 hover:underline font-semibold">Jump ▶</button>
       </div>
 
       <div class="grid grid-cols-2 gap-2 text-xs">
         <div>
+          <label class="text-[10px] text-slate-400 block mb-0.5">Visual Mode</label>
+          <select class="scene-visual w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">${modeOptions}</select>
+        </div>
+        <div>
           <label class="text-[10px] text-slate-400 block mb-0.5">Speaker Focus (Center)</label>
           <select class="scene-speaker w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">
             <option value="auto" ${scene.speakerFocus === 'auto' ? 'selected' : ''}>Auto-Track Active</option>
-            <option value="host-left" ${scene.speakerFocus === 'host-left' ? 'selected' : ''}>Host (Left → Center)</option>
-            <option value="guest-right" ${scene.speakerFocus === 'guest-right' ? 'selected' : ''}>Guest (Right → Center)</option>
-            <option value="center" ${scene.speakerFocus === 'center' ? 'selected' : ''}>Center Wide</option>
+            <option value="host-left" ${scene.speakerFocus === 'host-left' ? 'selected' : ''}>Speaker 1 (Left)</option>
+            <option value="guest-right" ${scene.speakerFocus === 'guest-right' ? 'selected' : ''}>Speaker 2 (Right)</option>
           </select>
         </div>
         <div>
-          <label class="text-[10px] text-slate-400 block mb-0.5">Transition</label>
-          <select class="scene-trans w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">
-            <option value="hard-cut" ${scene.transition === 'hard-cut' ? 'selected' : ''}>Hard Cut</option>
-            <option value="whip-pan" ${scene.transition === 'whip-pan' ? 'selected' : ''}>Smooth Whip Pan</option>
-            <option value="smooth-zoom" ${scene.transition === 'smooth-zoom' ? 'selected' : ''}>Zoom Transition</option>
-            <option value="flash-cut" ${scene.transition === 'flash-cut' ? 'selected' : ''}>Subtle Flash Cut</option>
+          <label class="text-[10px] text-slate-400 block mb-0.5">Camera Tightness</label>
+          <select class="scene-tight w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">
+            <option value="medium" ${scene.cropTightness === 'medium' ? 'selected' : ''}>Medium Chest-Up</option>
+            <option value="tight" ${scene.cropTightness === 'tight' ? 'selected' : ''}>Tight Close-Up</option>
           </select>
         </div>
         <div>
           <label class="text-[10px] text-slate-400 block mb-0.5">Sound Effect (SFX)</label>
           <select class="scene-sfx w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">
             <option value="subtle-whoosh" ${scene.sfx === 'subtle-whoosh' ? 'selected' : ''}>Subtle Whoosh</option>
+            <option value="camera-shutter" ${scene.sfx === 'camera-shutter' ? 'selected' : ''}>Camera Shutter</option>
             <option value="soft-pop" ${scene.sfx === 'soft-pop' ? 'selected' : ''}>Soft Pop</option>
             <option value="riser" ${scene.sfx === 'riser' ? 'selected' : ''}>Cinema Riser</option>
             <option value="impact-hit" ${scene.sfx === 'impact-hit' ? 'selected' : ''}>Bass Impact Hit</option>
             <option value="none" ${scene.sfx === 'none' ? 'selected' : ''}>None</option>
           </select>
         </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
         <div>
-          <label class="text-[10px] text-slate-400 block mb-0.5">Motion Graphic Text</label>
-          <input type="text" value="${escapeHtml(scene.graphicText || '')}" placeholder="Optional beat callout" class="scene-graphic-text w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none focus:border-blue-400" />
+          <label class="text-[10px] text-slate-400 block mb-0.5">Pexels B-Roll Search</label>
+          <div class="flex gap-1">
+            <input type="text" value="${escapeHtml(scene.brollQuery || '')}" placeholder="e.g. night city walk" class="scene-broll w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none" />
+            <button class="load-broll-btn px-2 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 text-sky-200 text-[10px]" title="Fetch Pexels B-Roll">🔍</button>
+          </div>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 block mb-0.5">Display Keyword / Title</label>
+          <input type="text" value="${escapeHtml(scene.displayKeyword || '')}" placeholder="e.g. Focus / Goal" class="scene-keyword w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none" />
         </div>
       </div>
 
@@ -818,10 +786,13 @@ function renderStoryboardPanel(reel) {
       drawCurrentFrame();
     });
 
-    div.querySelector('.scene-show-graphic').addEventListener('change', (e) => {
-      reel.scenes[sIdx].showGraphic = e.target.checked;
-      if (e.target.checked && reel.scenes[sIdx].graphicType === 'none') {
-        reel.scenes[sIdx].graphicType = 'editorial-stat';
+    div.querySelector('.scene-visual').addEventListener('change', async (e) => {
+      reel.scenes[sIdx].visualMode = e.target.value;
+      if (e.target.value === 'broll-cutaway' && reel.scenes[sIdx].brollQuery) {
+        await brollManager.loadQuery(reel.scenes[sIdx].brollQuery, {
+          pexelsKey: state.config.pexelsKey,
+          useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
+        });
       }
       drawCurrentFrame();
     });
@@ -829,15 +800,29 @@ function renderStoryboardPanel(reel) {
       reel.scenes[sIdx].speakerFocus = e.target.value;
       drawCurrentFrame();
     });
-    div.querySelector('.scene-trans').addEventListener('change', (e) => {
-      reel.scenes[sIdx].transition = e.target.value;
+    div.querySelector('.scene-tight').addEventListener('change', (e) => {
+      reel.scenes[sIdx].cropTightness = e.target.value;
       drawCurrentFrame();
     });
     div.querySelector('.scene-sfx').addEventListener('change', (e) => {
       reel.scenes[sIdx].sfx = e.target.value;
     });
-    div.querySelector('.scene-graphic-text').addEventListener('input', (e) => {
-      reel.scenes[sIdx].graphicText = e.target.value;
+    div.querySelector('.scene-broll').addEventListener('input', (e) => {
+      reel.scenes[sIdx].brollQuery = e.target.value;
+    });
+    div.querySelector('.load-broll-btn').addEventListener('click', async () => {
+      const q = reel.scenes[sIdx].brollQuery.trim();
+      if (!q) return;
+      setStatus(50, `Fetching Pexels B-Roll for "${q}"...`);
+      await brollManager.loadQuery(q, {
+        pexelsKey: state.config.pexelsKey,
+        useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
+      });
+      setStatus(100, `B-Roll ready for "${q}"!`);
+      drawCurrentFrame();
+    });
+    div.querySelector('.scene-keyword').addEventListener('input', (e) => {
+      reel.scenes[sIdx].displayKeyword = e.target.value;
       drawCurrentFrame();
     });
 
@@ -889,7 +874,6 @@ function startPlayback() {
       }
     }
 
-    // Trigger real cinema SFX on beat changes during preview
     const activeIdx = (reel.scenes || []).findIndex((s) => state.clipTime >= s.startOffset && state.clipTime <= s.endOffset);
     if (state.config.enableSfx && activeIdx >= 0 && !el.hiddenMediaVideo.muted) {
       sfxEngine.triggerIfBeatEntered(state.previewAudioCtx, null, reel.id, activeIdx, reel.scenes[activeIdx], state.clipTime, 0.35);
@@ -927,17 +911,21 @@ function drawCurrentFrame() {
     transition: activeScene?.transition || 'whip-pan',
   });
 
+  const brollAsset =
+    activeScene?.visualMode === 'broll-cutaway' && activeScene?.brollQuery
+      ? brollManager.getAsset(activeScene.brollQuery)
+      : null;
+
   renderer.renderFrame({
     reel,
     clipTimeSec: state.clipTime,
     videoEl: state.mediaUrl ? el.hiddenMediaVideo : null,
     isAudioOnly: state.isAudioOnly,
+    brollAsset,
     settings: {
       ...state.config,
-      cropMode: reel.cropMode || 'active-speaker',
-      captionStyle: reel.captionStyle || el.captionStyleSelect.value,
-      hookStyle: reel.hookStyle || el.hookStyleSelect.value,
       accentColor: reel.accentColor || el.accentColorInput.value,
+      highlightColor: reel.highlightColor || el.highlightColorInput.value,
       hostLeftPan: reel.hostLeftPan ?? -56,
       guestRightPan: reel.guestRightPan ?? 56,
     },
@@ -960,18 +948,17 @@ async function handleExportSingle(idx = state.activeReelIdx) {
       reel,
       mediaUrl: state.mediaUrl,
       isAudioOnly: state.isAudioOnly,
+      brollManager,
       settings: {
         ...state.config,
-        cropMode: reel.cropMode,
-        captionStyle: reel.captionStyle,
-        hookStyle: reel.hookStyle,
         accentColor: reel.accentColor || state.config.accentColor,
+        highlightColor: reel.highlightColor || state.config.highlightColor,
       },
       resolution: { width: w || 1080, height: h || 1920 },
       onProgress: (pct, msg) => setStatus(pct, msg),
     });
     triggerDownload(result.blob, result.filename);
-    setStatus(100, `Downloaded "${result.filename}" — Zero Watermark, SFX + Auto Speaker Cut!`);
+    setStatus(100, `Downloaded "${result.filename}" — Zero Watermark!`);
   } catch (err) {
     setStatus(0, `Export error: ${err.message}`);
   } finally {
@@ -995,19 +982,18 @@ async function handleBatchExport() {
         reel,
         mediaUrl: state.mediaUrl,
         isAudioOnly: state.isAudioOnly,
+        brollManager,
         settings: {
           ...state.config,
-          cropMode: reel.cropMode,
-          captionStyle: reel.captionStyle,
-          hookStyle: reel.hookStyle,
           accentColor: reel.accentColor || state.config.accentColor,
+          highlightColor: reel.highlightColor || state.config.highlightColor,
         },
         resolution: { width: w || 1080, height: h || 1920 },
         onProgress: (pct, msg) => setStatus(pct, `Batch (${i + 1}/${targets.length}): ${msg}`),
       });
       triggerDownload(result.blob, result.filename);
     }
-    setStatus(100, `Batch exported ${targets.length} unique zero-watermark reels!`);
+    setStatus(100, `Batch exported ${targets.length} zero-watermark reels!`);
   } catch (err) {
     setStatus(0, `Batch export failed: ${err.message}`);
   } finally {
