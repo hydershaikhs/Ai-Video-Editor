@@ -236,6 +236,145 @@ export async function exportReelVideo({
   };
 }
 
+/**
+ * Post-Render Autonomous Quality Inspector & Self-Correction Loop:
+ * Renders MP4 -> inspects actual rendered video frames at each speaker beat with MediaPipe BlazeFace ->
+ * verifies horizontal center (X ~ 540px on 1080w) -> auto-recalibrates & re-renders if off-center!
+ */
+export async function verifyAndAutoRepairReelMp4({
+  reel,
+  segments = [],
+  mediaUrl = null,
+  isAudioOnly = true,
+  brollManager = null,
+  settings = {},
+  resolution = { width: 1080, height: 1920 },
+  captionLanguage = 'roman',
+  onProgress = () => {},
+}) {
+  const inspector = new ActiveSpeakerTracker();
+  let finalRendered = null;
+  let beatChecks = [];
+  let repaired = false;
+
+  for (let pass = 0; pass < 2; pass++) {
+    onProgress(pass === 0 ? 5 : 55, pass === 0 ? `Rendering ${reel.title}...` : `Auto-correcting speaker centering & re-rendering ${reel.title}...`);
+    finalRendered = await exportReelVideo({
+      reel,
+      segments,
+      mediaUrl,
+      isAudioOnly,
+      brollManager,
+      settings,
+      resolution,
+      onProgress: (p, m) => onProgress(Math.round(pass * 50 + p * 0.42), m),
+    });
+
+    if (isAudioOnly || !mediaUrl) {
+      beatChecks = [];
+      break;
+    }
+
+    onProgress(pass === 0 ? 48 : 96, 'Inspecting rendered MP4 frames with MediaPipe face detector...');
+    const inspectUrl = URL.createObjectURL(finalRendered.blob);
+    const v = document.createElement('video');
+    v.src = inspectUrl;
+    v.muted = true;
+    v.preload = 'auto';
+
+    beatChecks = [];
+    try {
+      await new Promise((r) => {
+        v.onloadeddata = r;
+        v.onerror = r;
+        setTimeout(r, 4000);
+      });
+
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : reel.duration;
+      const speakerScenes = (reel.scenes || []).filter((s) => s.visualMode !== 'broll-cutaway' && s.visualMode !== 'stat-counter' && s.visualMode !== 'growth-chart' && s.visualMode !== 'process-flow' && s.visualMode !== 'comparison-vs');
+
+      for (const s of speakerScenes.slice(0, 4)) {
+        const t = Math.max(0.25, Math.min(dur - 0.25, (s.startOffset + s.endOffset) / 2));
+        await new Promise((r) => {
+          v.onseeked = r;
+          v.currentTime = t;
+          setTimeout(r, 800);
+        });
+        const faces = await inspector.detectFacesFromVideo(v);
+        const primary = faces[0] || null;
+        const screenX = primary ? Math.round(primary.fx * resolution.width) : null;
+        const screenY = primary ? Math.round(primary.fy * resolution.height) : null;
+        const centered = screenX !== null ? Math.abs(screenX - resolution.width / 2) <= resolution.width * 0.16 : true;
+        const headOk = screenY !== null ? screenY >= resolution.height * 0.10 && screenY <= resolution.height * 0.65 : true;
+        beatChecks.push({
+          label: s.label,
+          t: Number(t.toFixed(1)),
+          speakerFocus: s.speakerFocus || 'auto',
+          facesDetected: faces.length,
+          screenX,
+          screenY,
+          centered,
+          headOk,
+        });
+      }
+
+      const offCenterBeats = beatChecks.filter((b) => b.facesDetected > 0 && (!b.centered || !b.headOk));
+      if (offCenterBeats.length === 0 || pass === 1 || !reel.speakerProfile || reel.speakerProfile.uncertain) {
+        break;
+      }
+
+      // Auto-repair face X coordinates ONCE per speaker (averaged across off-center beats) using exact 9:16-in-16:9 width ratio (~0.28)
+      repaired = true;
+      const errA = [];
+      const errB = [];
+      for (const bad of offCenterBeats) {
+        const err = (bad.screenX - resolution.width / 2) / resolution.width;
+        if (bad.speakerFocus === 'guest-right' || bad.speakerFocus === 'speaker-b') errB.push(err);
+        else errA.push(err);
+      }
+      if (errA.length) {
+        const avgA = errA.reduce((a, b) => a + b, 0) / errA.length;
+        reel.speakerProfile.speakerA.fx = Math.max(0.06, Math.min(0.94, reel.speakerProfile.speakerA.fx + avgA * 0.28));
+      }
+      if (errB.length) {
+        const avgB = errB.reduce((a, b) => a + b, 0) / errB.length;
+        reel.speakerProfile.speakerB.fx = Math.max(0.06, Math.min(0.94, reel.speakerProfile.speakerB.fx + avgB * 0.28));
+      }
+    } finally {
+      v.removeAttribute('src');
+      URL.revokeObjectURL(inspectUrl);
+    }
+  }
+
+  const wordCount = (reel.words || []).length;
+  const languageClean = (captionLanguage === 'roman' || captionLanguage === 'hinglish')
+    ? !/[\u0900-\u097F]/.test((reel.words || []).map((w) => w.word).join(' '))
+    : true;
+  const detectedBeats = beatChecks.filter((b) => b.facesDetected > 0);
+  const allCentered = detectedBeats.every((b) => b.centered && b.headOk);
+
+  const objectUrl = URL.createObjectURL(finalRendered.blob);
+  const qcReport = {
+    passed: wordCount >= 5 && languageClean && allCentered,
+    repaired,
+    wordCount,
+    languageClean,
+    allCentered,
+    beatChecks,
+    summary: detectedBeats.length
+      ? `${detectedBeats.map((b) => `${b.label}: X=${b.screenX}px`).join(' • ')}${repaired ? ' (Auto-Repaired)' : ''}`
+      : 'Audio/graphic clip checks complete.',
+  };
+
+  reel._renderedBlob = finalRendered.blob;
+  reel._renderedFilename = finalRendered.filename;
+  reel._renderedUrl = objectUrl;
+  reel._qcReport = qcReport;
+
+  onProgress(100, `Verified ${finalRendered.filename}: ${qcReport.summary}`);
+  return { ...finalRendered, objectUrl, qcReport };
+}
+
 export async function exportAllReelsAsZip({
   reels,
   segments = [],
@@ -249,20 +388,22 @@ export async function exportAllReelsAsZip({
   const zipEntries = [];
   for (let i = 0; i < reels.length; i++) {
     const reel = reels[i];
-    const rendered = await exportReelVideo({
-      reel,
-      segments,
-      mediaUrl,
-      isAudioOnly,
-      brollManager,
-      settings: {
-        ...settings,
-        accentColor: reel.accentColor || settings.accentColor,
-        highlightColor: reel.highlightColor || settings.highlightColor,
-      },
-      resolution,
-      onProgress: (pct, msg) => onProgress(Math.round(((i + pct / 100) / reels.length) * 95), `Clip ${i + 1}/${reels.length}: ${msg}`),
-    });
+    const rendered = reel._renderedBlob
+      ? { blob: reel._renderedBlob, filename: reel._renderedFilename || `${sanitizeFilename(reel.title)}_1080x1920.mp4` }
+      : await exportReelVideo({
+          reel,
+          segments,
+          mediaUrl,
+          isAudioOnly,
+          brollManager,
+          settings: {
+            ...settings,
+            accentColor: reel.accentColor || settings.accentColor,
+            highlightColor: reel.highlightColor || settings.highlightColor,
+          },
+          resolution,
+          onProgress: (pct, msg) => onProgress(Math.round(((i + pct / 100) / reels.length) * 95), `Clip ${i + 1}/${reels.length}: ${msg}`),
+        });
 
     const folder = `${String(i + 1).padStart(2, '0')}_${sanitizeFilename(reel.title)}`;
     zipEntries.push({ name: `${folder}/${rendered.filename}`, data: rendered.blob });
