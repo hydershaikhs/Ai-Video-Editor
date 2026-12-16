@@ -1,7 +1,8 @@
 /**
- * Procedural WebAudio Cinema Sound Design Engine
- * Triggers exact word-synced SFX cues (`sfxCues[]`) & beat transitions
- * in both Live Preview and Zero-Watermark Export.
+ * 3-Bus Cinema Sound Design & Background Music Engine
+ * - Bus 1: Original Podcast Speech
+ * - Bus 2: Procedural SFX (Whoosh, Camera Shutter, Soft Pop, Riser, Impact Hit)
+ * - Bus 3: Subtle Emotional Ambient Music Bed (Original WebAudio synthesis, 100% royalty-free)
  */
 
 export class CinemaSoundEngine {
@@ -13,7 +14,7 @@ export class CinemaSoundEngine {
     this.firedKeys.clear();
   }
 
-  triggerSfxCues(audioCtx, destNode, reelId, sfxCues = [], clipTimeSec, sfxVolume = 0.45) {
+  triggerSfxCues(audioCtx, destNode, reelId, sfxCues = [], clipTimeSec, sfxVolume = 0.4) {
     if (!audioCtx || !sfxCues.length || sfxVolume <= 0.01) return;
     sfxCues.forEach((cue, idx) => {
       if (!cue || !cue.type || cue.type === 'none') return;
@@ -28,7 +29,7 @@ export class CinemaSoundEngine {
     });
   }
 
-  triggerIfBeatEntered(audioCtx, destNode, reelId, sceneIdx, scene, clipTimeSec, sfxVolume = 0.45) {
+  triggerIfBeatEntered(audioCtx, destNode, reelId, sceneIdx, scene, clipTimeSec, sfxVolume = 0.4) {
     if (!audioCtx || !scene || !scene.sfx || scene.sfx === 'none' || sfxVolume <= 0.01) return;
     const elapsed = clipTimeSec - scene.startOffset;
     if (elapsed < 0 || elapsed > 0.22) return;
@@ -39,21 +40,67 @@ export class CinemaSoundEngine {
     this.playSfx(audioCtx, destNode, scene.sfx, sfxVolume);
   }
 
-  playSfx(ctx, destNode, type, volume = 0.45) {
+  /**
+   * Creates a subtle, warm, non-distracting ambient cinema pad for background music mixing.
+   */
+  startBackgroundMusic(ctx, destNode, volume = 0.1, mood = 'editorial') {
+    if (!ctx || volume <= 0.005) return { setVolume: () => {}, stop: () => {} };
+    const out = destNode || ctx.destination;
+    const master = ctx.createGain();
+    master.gain.value = volume * 0.22;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    filter.connect(master);
+    master.connect(out);
+
+    const chords =
+      mood === 'emotional'
+        ? [110, 130.81, 164.81, 220] // Am warm
+        : [98.0, 146.83, 196.0, 246.94]; // Gmaj9 documentary
+
+    const oscs = chords.map((freq) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.value = 0.14;
+      o.connect(g);
+      g.connect(filter);
+      o.start();
+      return o;
+    });
+
+    return {
+      setVolume: (v) => {
+        master.gain.setTargetAtTime(Math.max(0, v) * 0.22, ctx.currentTime, 0.05);
+      },
+      stop: () => {
+        oscs.forEach((o) => {
+          try {
+            o.stop();
+          } catch {}
+        });
+      },
+    };
+  }
+
+  playSfx(ctx, destNode, type, volume = 0.4) {
     const now = ctx.currentTime;
     const out = destNode || ctx.destination;
 
     if (type === 'subtle-whoosh' || type === 'whoosh') {
-      this._playWhoosh(ctx, out, now, 0.32, volume * 0.45);
+      this._playWhoosh(ctx, out, now, 0.32, volume * 0.42);
     } else if (type === 'impact-hit' || type === 'bass-drop') {
-      this._playImpact(ctx, out, now, volume * 0.65);
+      this._playImpact(ctx, out, now, volume * 0.6);
     } else if (type === 'soft-pop' || type === 'pop-click') {
-      this._playPop(ctx, out, now, volume * 0.4);
+      this._playPop(ctx, out, now, volume * 0.38);
     } else if (type === 'camera-shutter') {
-      this._playPop(ctx, out, now, volume * 0.35);
-      this._playWhoosh(ctx, out, now + 0.04, 0.14, volume * 0.28);
+      this._playPop(ctx, out, now, volume * 0.32);
+      this._playWhoosh(ctx, out, now + 0.04, 0.14, volume * 0.26);
     } else if (type === 'riser') {
-      this._playWhoosh(ctx, out, now, 0.55, volume * 0.4, true);
+      this._playWhoosh(ctx, out, now, 0.55, volume * 0.36, true);
     }
   }
 
