@@ -1,11 +1,14 @@
 import {
   extractAudioChunks,
   formatTimecode,
+  interpolateWords,
   parseTranscriptText,
   probeMediaFile,
 } from './audio-processor.js';
 import {
   analyzePodcastForViralReels,
+  buildEditorialStoryboard,
+  extractWordsForRange,
   transcribeChunksWithGroq,
 } from './ai-engine.js';
 import { ReelCanvasRenderer } from './canvas-renderer.js';
@@ -21,14 +24,14 @@ import {
   triggerDownload,
 } from './exporter.js';
 
-const STORAGE_KEY = 'ai_video_editor_settings_v1';
+const STORAGE_KEY = 'ai_video_editor_blackblue_v2';
 
 const state = {
   mediaFile: null,
   mediaUrl: null,
   isAudioOnly: true,
   durationSec: 0,
-  podcastTitle: 'No podcast loaded yet',
+  podcastTitle: 'No podcast loaded',
   segments: [],
   reels: [],
   activeReelIdx: 0,
@@ -38,21 +41,21 @@ const state = {
   lastTick: 0,
   showSafeZones: false,
   isExporting: false,
+  activeRightTab: 'storyboard', // 'storyboard' | 'seo' | 'captions'
   config: {
-    provider: 'local', // 'local' | 'gemini' | 'groq' | 'claude'
+    provider: 'local',
     geminiKey: '',
     groqKey: '',
     claudeKey: '',
     useVercelApi: false,
-    cropMode: 'blur-split',
-    captionStyle: 'hormozi-pop',
-    hookStyle: 'red-alert',
-    accentColor: '#A855F7',
-    fontSize: 68,
+    cropMode: 'speaker-crop',
+    captionStyle: 'editorial-blue',
+    hookStyle: 'editorial-glass',
+    accentColor: '#3B82F6',
+    fontSize: 62,
     enableZoom: true,
     enableGraphics: true,
     enableProgressBar: true,
-    enableWaveform: true,
     exportRes: '1080x1920',
   },
 };
@@ -66,7 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderer = new ReelCanvasRenderer(el.previewCanvas);
   bindEvents();
   syncControlsFromConfig();
-  loadDemoPodcast(false); // Start ready with studio demo so UI is alive immediately
+  loadDemoPodcast(false);
 });
 
 function cacheElements() {
@@ -96,12 +99,32 @@ function cacheElements() {
     'hookStyleSelect',
     'accentColorInput',
     'fontSizeInput',
+    'panXInput',
+    'panXValue',
+    'trimStartMinus',
+    'trimStartPlus',
+    'trimEndMinus',
+    'trimEndPlus',
+    'trimRangeBadge',
     'toggleZoom',
     'toggleGraphics',
     'toggleProgress',
-    'toggleWaveform',
+    'tabStoryboardBtn',
+    'tabSeoBtn',
+    'tabCaptionsBtn',
+    'panelStoryboard',
+    'panelSeo',
+    'panelCaptions',
     'storyboardContainer',
     'hookTextInput',
+    'problemSolvedBox',
+    'whySelectedBox',
+    'seoTitleInput',
+    'seoCaptionInput',
+    'seoHashtagsInput',
+    'copySeoBtn',
+    'captionsEditorTextarea',
+    'applyCaptionsBtn',
     'exportResSelect',
     'exportCurrentBtn',
     'batchExportBtn',
@@ -120,19 +143,14 @@ function cacheElements() {
     'transcriptTextarea',
     'analyzeTranscriptBtn',
     'reanalyzeBtn',
-    'curiositySummary',
   ];
-  for (const id of ids) {
-    el[id] = document.getElementById(id);
-  }
+  for (const id of ids) el[id] = document.getElementById(id);
 }
 
 function loadSavedConfig() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      Object.assign(state.config, JSON.parse(raw));
-    }
+    if (raw) Object.assign(state.config, JSON.parse(raw));
   } catch {}
 }
 
@@ -157,30 +175,27 @@ function syncControlsFromConfig() {
   el.toggleZoom.checked = state.config.enableZoom;
   el.toggleGraphics.checked = state.config.enableGraphics;
   el.toggleProgress.checked = state.config.enableProgressBar;
-  el.toggleWaveform.checked = state.config.enableWaveform;
   el.exportResSelect.value = state.config.exportRes;
 }
 
 function bindEvents() {
-  // File upload & Drag/Drop
   el.dropZone.addEventListener('click', () => el.fileInput.click());
   el.fileInput.addEventListener('change', (e) => {
     if (e.target.files?.[0]) handleMediaUpload(e.target.files[0]);
   });
   el.dropZone.addEventListener('dragover', (e) => {
     e.preventDefault();
-    el.dropZone.classList.add('border-purple-400', 'bg-purple-500/10');
+    el.dropZone.classList.add('border-blue-400', 'bg-blue-500/10');
   });
   el.dropZone.addEventListener('dragleave', () => {
-    el.dropZone.classList.remove('border-purple-400', 'bg-purple-500/10');
+    el.dropZone.classList.remove('border-blue-400', 'bg-blue-500/10');
   });
   el.dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
-    el.dropZone.classList.remove('border-purple-400', 'bg-purple-500/10');
+    el.dropZone.classList.remove('border-blue-400', 'bg-blue-500/10');
     if (e.dataTransfer.files?.[0]) handleMediaUpload(e.dataTransfer.files[0]);
   });
 
-  // Demo & Modals
   el.loadDemoBtn.addEventListener('click', () => loadDemoPodcast(true));
   el.openSettingsBtn.addEventListener('click', () => el.settingsModal.classList.remove('hidden'));
   el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
@@ -192,15 +207,15 @@ function bindEvents() {
     state.config.useVercelApi = el.useVercelApiCheck.checked;
     saveConfig();
     el.settingsModal.classList.add('hidden');
-    setStatus(100, `AI Engine updated: ${state.config.provider.toUpperCase()} mode active.`);
+    setStatus(100, `AI Engine saved: ${state.config.provider.toUpperCase()} mode ready.`);
   });
 
   el.openTranscriptBtn.addEventListener('click', () => el.transcriptModal.classList.remove('hidden'));
   el.closeTranscriptBtn.addEventListener('click', () => el.transcriptModal.classList.add('hidden'));
   el.analyzeTranscriptBtn.addEventListener('click', handleManualTranscriptAnalyze);
-  el.reanalyzeBtn.addEventListener('click', () => runViralAnalysis());
+  el.reanalyzeBtn.addEventListener('click', () => runViralAnalysis(true));
 
-  // Playback Controls
+  // Playback
   el.playPauseBtn.addEventListener('click', togglePlayback);
   el.timelineScrubber.addEventListener('input', (e) => {
     const reel = getActiveReel();
@@ -214,8 +229,8 @@ function bindEvents() {
 
   el.safeZoneBtn.addEventListener('click', () => {
     state.showSafeZones = !state.showSafeZones;
-    el.safeZoneBtn.classList.toggle('bg-cyan-500/20', state.showSafeZones);
-    el.safeZoneBtn.classList.toggle('text-cyan-300', state.showSafeZones);
+    el.safeZoneBtn.classList.toggle('bg-blue-500/25', state.showSafeZones);
+    el.safeZoneBtn.classList.toggle('text-sky-300', state.showSafeZones);
     drawCurrentFrame();
   });
 
@@ -224,7 +239,7 @@ function bindEvents() {
     el.muteBtn.textContent = el.hiddenMediaVideo.muted ? '🔇 Muted' : '🔊 Audio On';
   });
 
-  // Style & Motion Controls
+  // Framing & Style Controls
   el.cropModeSelect.addEventListener('change', (e) => {
     state.config.cropMode = e.target.value;
     saveConfig();
@@ -254,6 +269,20 @@ function bindEvents() {
     saveConfig();
     drawCurrentFrame();
   });
+  el.panXInput.addEventListener('input', (e) => {
+    const reel = getActiveReel();
+    if (!reel) return;
+    reel.panX = Number(e.target.value);
+    el.panXValue.textContent = reel.panX === 0 ? 'Center' : reel.panX < 0 ? `Left ${Math.abs(reel.panX)}%` : `Right ${reel.panX}%`;
+    drawCurrentFrame();
+  });
+
+  // Trim Start / End
+  el.trimStartMinus.addEventListener('click', () => adjustTrim(-1, 0));
+  el.trimStartPlus.addEventListener('click', () => adjustTrim(1, 0));
+  el.trimEndMinus.addEventListener('click', () => adjustTrim(0, -1));
+  el.trimEndPlus.addEventListener('click', () => adjustTrim(0, 1));
+
   el.toggleZoom.addEventListener('change', (e) => {
     state.config.enableZoom = e.target.checked;
     saveConfig();
@@ -269,11 +298,11 @@ function bindEvents() {
     saveConfig();
     drawCurrentFrame();
   });
-  el.toggleWaveform.addEventListener('change', (e) => {
-    state.config.enableWaveform = e.target.checked;
-    saveConfig();
-    drawCurrentFrame();
-  });
+
+  // Right Panel Tabs
+  el.tabStoryboardBtn.addEventListener('click', () => switchRightTab('storyboard'));
+  el.tabSeoBtn.addEventListener('click', () => switchRightTab('seo'));
+  el.tabCaptionsBtn.addEventListener('click', () => switchRightTab('captions'));
 
   el.hookTextInput.addEventListener('input', (e) => {
     const reel = getActiveReel();
@@ -282,26 +311,105 @@ function bindEvents() {
     drawCurrentFrame();
   });
 
+  // SEO Inputs & Copy
+  el.seoTitleInput.addEventListener('input', (e) => {
+    const reel = getActiveReel();
+    if (reel) reel.seo.reelTitle = e.target.value;
+  });
+  el.seoCaptionInput.addEventListener('input', (e) => {
+    const reel = getActiveReel();
+    if (reel) reel.seo.caption = e.target.value;
+  });
+  el.seoHashtagsInput.addEventListener('input', (e) => {
+    const reel = getActiveReel();
+    if (reel) reel.seo.hashtags = e.target.value;
+  });
+  el.copySeoBtn.addEventListener('click', async () => {
+    const reel = getActiveReel();
+    if (!reel) return;
+    const text = `${reel.seo.reelTitle}\n\n${reel.seo.caption}\n\n${reel.seo.hashtags}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      el.copySeoBtn.textContent = '✓ Copied SEO Pack!';
+      setTimeout(() => (el.copySeoBtn.textContent = '📋 Copy Title + Caption + Hashtags'), 1800);
+    } catch {
+      setStatus(100, 'Copy failed — please select and copy from the boxes.');
+    }
+  });
+
+  // Captions Script Editor
+  el.applyCaptionsBtn.addEventListener('click', () => {
+    const reel = getActiveReel();
+    if (!reel) return;
+    const text = el.captionsEditorTextarea.value.trim();
+    if (!text) return;
+    reel.words = interpolateWords(text, 0, reel.duration);
+    drawCurrentFrame();
+    setStatus(100, 'Updated reel subtitles cleanly!');
+  });
+
   el.exportResSelect.addEventListener('change', (e) => {
     state.config.exportRes = e.target.value;
     saveConfig();
   });
 
-  // Exporters
-  el.exportCurrentBtn.addEventListener('click', () => handleExportSingle());
+  // Export Actions
+  el.exportCurrentBtn.addEventListener('click', () => handleExportSingle(state.activeReelIdx));
   el.batchExportBtn.addEventListener('click', () => handleBatchExport());
   el.exportSrtBtn.addEventListener('click', () => {
     const reel = getActiveReel();
     if (!reel) return;
-    const srt = buildReelSrt(reel);
-    triggerDownload(new Blob([srt], { type: 'text/plain;charset=utf-8' }), `${reel.id}_captions.srt`);
+    triggerDownload(new Blob([buildReelSrt(reel)], { type: 'text/plain;charset=utf-8' }), `${reel.id}_captions.srt`);
   });
   el.exportSheetBtn.addEventListener('click', () => {
     const reel = getActiveReel();
     if (!reel) return;
-    const txt = buildStoryboardSheet(reel);
-    triggerDownload(new Blob([txt], { type: 'text/plain;charset=utf-8' }), `${reel.id}_storyboard.txt`);
+    triggerDownload(new Blob([buildStoryboardSheet(reel)], { type: 'text/plain;charset=utf-8' }), `${reel.id}_storyboard_seo.txt`);
   });
+}
+
+function switchRightTab(tab) {
+  state.activeRightTab = tab;
+  el.panelStoryboard.classList.toggle('hidden', tab !== 'storyboard');
+  el.panelSeo.classList.toggle('hidden', tab !== 'seo');
+  el.panelCaptions.classList.toggle('hidden', tab !== 'captions');
+
+  const tabs = [
+    [el.tabStoryboardBtn, 'storyboard'],
+    [el.tabSeoBtn, 'seo'],
+    [el.tabCaptionsBtn, 'captions'],
+  ];
+  tabs.forEach(([btn, name]) => {
+    const active = tab === name;
+    btn.classList.toggle('bg-blue-600', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('bg-white/5', !active);
+    btn.classList.toggle('text-slate-300', !active);
+  });
+}
+
+function adjustTrim(deltaStart, deltaEnd) {
+  const reel = getActiveReel();
+  if (!reel) return;
+  const maxDur = state.durationSec || 10800;
+  const newStart = Math.max(0, Math.min(reel.endSec - 8, reel.startSec + deltaStart));
+  const newEnd = Math.min(maxDur, Math.max(newStart + 8, reel.endSec + deltaEnd));
+  reel.startSec = Number(newStart.toFixed(1));
+  reel.endSec = Number(newEnd.toFixed(1));
+  reel.duration = Number((reel.endSec - reel.startSec).toFixed(1));
+  reel.words = extractWordsForRange(state.segments, reel.startSec, reel.endSec);
+  if (!reel.words.length && el.captionsEditorTextarea.value.trim()) {
+    reel.words = interpolateWords(el.captionsEditorTextarea.value.trim(), 0, reel.duration);
+  }
+  reel.scenes = buildEditorialStoryboard(reel.duration, reel.hookOverlay, reel.category);
+  state.clipTime = 0;
+
+  if (state.mediaUrl && el.hiddenMediaVideo.src) {
+    el.hiddenMediaVideo.currentTime = reel.startSec;
+  }
+  updateClipInspector(reel);
+  renderReelsList();
+  drawCurrentFrame();
 }
 
 function setStatus(percent, msg) {
@@ -314,7 +422,7 @@ async function handleMediaUpload(file) {
   stopPlayback();
   if (state.mediaUrl) URL.revokeObjectURL(state.mediaUrl);
 
-  setStatus(5, `Reading "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
+  setStatus(6, `Loading "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
   try {
     const info = await probeMediaFile(file);
     state.mediaFile = file;
@@ -324,14 +432,14 @@ async function handleMediaUpload(file) {
     state.podcastTitle = file.name;
 
     el.podcastTitleBadge.textContent = file.name;
-    el.podcastDurationBadge.textContent = `${formatTimecode(state.durationSec)} • ${info.isAudio ? 'Audio' : `${info.width}x${info.height}`}`;
+    el.podcastDurationBadge.textContent = `${formatTimecode(state.durationSec)} • ${info.isAudio ? 'Audio' : `${info.width}×${info.height}`}`;
 
     el.hiddenMediaVideo.src = info.url;
     el.hiddenMediaVideo.muted = false;
 
     const hasGroq = Boolean(state.config.groqKey || state.config.useVercelApi);
     if (hasGroq) {
-      setStatus(12, 'Extracting fast 16kHz audio chunks (zero multi-GB server upload)...');
+      setStatus(12, 'Extracting compact speech chunks locally (no multi-GB server upload)...');
       const chunks = await extractAudioChunks(file, state.durationSec, (pct, m) => setStatus(Math.round(pct * 0.4), m));
       const segments = await transcribeChunksWithGroq({
         chunks,
@@ -340,13 +448,13 @@ async function handleMediaUpload(file) {
         onProgress: (pct, m) => setStatus(40 + Math.round(pct * 0.4), m),
       });
       state.segments = segments;
-      await runViralAnalysis();
+      await runViralAnalysis(true);
     } else {
-      setStatus(100, 'Media loaded! Add a Free Groq Key in AI Settings for auto-transcription, or paste SRT/Transcript to slice 6-7 reels.');
+      setStatus(100, 'Video ready! Add your Free Groq Key in AI Settings for auto-transcription, OR paste YouTube/Podcast Transcript/SRT.');
       el.transcriptModal.classList.remove('hidden');
     }
   } catch (err) {
-    setStatus(0, `Error: ${err.message}`);
+    setStatus(0, `${err.message}`);
   }
 }
 
@@ -360,13 +468,13 @@ async function handleManualTranscriptAnalyze() {
   }
   state.segments = segments;
   if (!state.mediaUrl) {
-    state.podcastTitle = 'Custom Podcast Transcript';
+    state.podcastTitle = 'Podcast Transcript Analysis';
     state.durationSec = segments[segments.length - 1].end;
     el.podcastTitleBadge.textContent = state.podcastTitle;
     el.podcastDurationBadge.textContent = formatTimecode(state.durationSec);
   }
   el.transcriptModal.classList.add('hidden');
-  await runViralAnalysis();
+  await runViralAnalysis(true);
 }
 
 async function loadDemoPodcast(notify = true) {
@@ -382,7 +490,7 @@ async function loadDemoPodcast(notify = true) {
   state.segments = getDemoTranscriptSegments();
 
   el.podcastTitleBadge.textContent = DEMO_PODCAST_TITLE;
-  el.podcastDurationBadge.textContent = '03:00:00 • Demo Studio';
+  el.podcastDurationBadge.textContent = '02:45:00 • Demo Studio';
   await runViralAnalysis(notify);
 }
 
@@ -415,16 +523,16 @@ async function runViralAnalysis(showStatus = true) {
     renderReelsList();
     selectReel(0);
     if (showStatus) {
-      setStatus(100, `Ready! Extracted ${reels.length} curiosity-driven reels with full motion graphics storyboards.`);
+      setStatus(100, `Done! Extracted ${reels.length} editorial clips (20–30s) with SEO & restrained Storyboards.`);
     }
   } catch (err) {
-    setStatus(0, `AI Analysis Error: ${err.message} — Switching to Local Curiosity Engine.`);
-    const fallbackReels = await analyzePodcastForViralReels({
+    setStatus(0, `AI Notice: ${err.message} — Using Local Curiosity Engine.`);
+    const fallback = await analyzePodcastForViralReels({
       segments: state.segments,
       provider: 'local',
       durationSec: state.durationSec,
     });
-    state.reels = fallbackReels;
+    state.reels = fallback;
     renderReelsList();
     selectReel(0);
   }
@@ -435,31 +543,41 @@ function getActiveReel() {
 }
 
 function renderReelsList() {
-  el.reelsCountBadge.textContent = `${state.reels.length} Reels`;
+  el.reelsCountBadge.textContent = `${state.reels.length} Clips`;
   el.reelsList.innerHTML = '';
 
   state.reels.forEach((reel, idx) => {
     const card = document.createElement('div');
     card.className = `reel-card rounded-xl p-3 cursor-pointer ${idx === state.activeReelIdx ? 'active' : ''}`;
     card.innerHTML = `
-      <div class="flex items-start justify-between gap-2 mb-1.5">
-        <div class="flex items-center gap-2 min-w-0">
-          <input type="checkbox" ${reel.selected ? 'checked' : ''} class="reel-check w-3.5 h-3.5 rounded accent-purple-500 cursor-pointer" data-idx="${idx}" />
-          <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">#${idx + 1}</span>
-          <span class="text-[11px] font-mono text-cyan-300">${formatTimecode(reel.startSec)}</span>
+      <div class="flex items-center justify-between gap-2 mb-1.5">
+        <div class="flex items-center gap-1.5">
+          <input type="checkbox" ${reel.selected ? 'checked' : ''} class="reel-check w-3.5 h-3.5 accent-blue-500 cursor-pointer" />
+          <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">#${idx + 1}</span>
+          <span class="text-[11px] font-mono text-sky-300">${formatTimecode(reel.startSec)}</span>
         </div>
-        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">${reel.viralScore} Viral</span>
+        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-sky-300 border border-blue-500/30">${reel.viralScore} Reach</span>
       </div>
-      <h4 class="text-sm font-semibold text-white leading-snug line-clamp-2 mb-1">${escapeHtml(reel.title)}</h4>
-      <div class="flex items-center justify-between text-[11px] text-slate-400">
-        <span class="truncate text-amber-300/90">⚡ ${escapeHtml(reel.hookType)}</span>
-        <span class="font-mono shrink-0">${reel.duration.toFixed(0)}s</span>
+      <h4 class="text-xs sm:text-sm font-semibold text-white leading-snug mb-1">${escapeHtml(reel.title)}</h4>
+      <p class="text-[11px] text-slate-400 line-clamp-2 mb-2">${escapeHtml(reel.problemSolved)}</p>
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+        <span class="text-[10px] font-medium text-sky-400 truncate">${escapeHtml(reel.category)} • ${reel.duration.toFixed(0)}s</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button class="quick-edit-btn text-[10px] px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-200 font-semibold">Edit</button>
+          <button class="quick-dl-btn text-[10px] px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold">⬇ Download</button>
+        </div>
       </div>
     `;
 
     card.addEventListener('click', (e) => {
       if (e.target.classList.contains('reel-check')) {
         state.reels[idx].selected = e.target.checked;
+        return;
+      }
+      if (e.target.classList.contains('quick-dl-btn')) {
+        e.stopPropagation();
+        selectReel(idx);
+        handleExportSingle(idx);
         return;
       }
       selectReel(idx);
@@ -475,59 +593,90 @@ function selectReel(idx) {
   const reel = getActiveReel();
   if (!reel) return;
 
-  el.hookTextInput.value = reel.hookOverlay;
-  el.curiositySummary.textContent = reel.curiosityReason;
-  el.captionStyleSelect.value = reel.captionStyle || state.config.captionStyle;
-  el.accentColorInput.value = reel.accentColor || state.config.accentColor;
+  updateClipInspector(reel);
 
   if (state.mediaUrl && el.hiddenMediaVideo.src) {
     el.hiddenMediaVideo.currentTime = reel.startSec;
   }
 
   renderReelsList();
-  renderStoryboardPanel(reel);
   drawCurrentFrame();
+}
+
+function updateClipInspector(reel) {
+  el.hookTextInput.value = reel.hookOverlay;
+  el.problemSolvedBox.textContent = reel.problemSolved;
+  el.whySelectedBox.textContent = reel.whySelected;
+
+  el.captionStyleSelect.value = reel.captionStyle || state.config.captionStyle;
+  el.accentColorInput.value = reel.accentColor || state.config.accentColor;
+  el.panXInput.value = reel.panX || 0;
+  el.panXValue.textContent = !reel.panX ? 'Center' : reel.panX < 0 ? `Left ${Math.abs(reel.panX)}%` : `Right ${reel.panX}%`;
+  el.trimRangeBadge.textContent = `${formatTimecode(reel.startSec)} – ${formatTimecode(reel.endSec)} (${reel.duration.toFixed(1)}s)`;
+
+  el.seoTitleInput.value = reel.seo?.reelTitle || '';
+  el.seoCaptionInput.value = reel.seo?.caption || '';
+  el.seoHashtagsInput.value = reel.seo?.hashtags || '';
+  el.captionsEditorTextarea.value = (reel.words || []).map((w) => w.word).join(' ');
+
+  renderStoryboardPanel(reel);
 }
 
 function renderStoryboardPanel(reel) {
   el.storyboardContainer.innerHTML = '';
   (reel.scenes || []).forEach((scene, sIdx) => {
     const div = document.createElement('div');
-    div.className = 'rounded-xl bg-[#16102b]/80 border border-white/10 p-3 space-y-2 hover:border-purple-400/40 transition';
+    div.className = 'rounded-xl bg-[#0f172a]/85 border border-white/10 p-3 space-y-2 hover:border-blue-500/40 transition';
     div.innerHTML = `
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-purple-500/25 text-purple-200">${escapeHtml(scene.label)}</span>
-          <span class="text-xs font-mono text-slate-400">${scene.startOffset}s – ${scene.endOffset}s</span>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/20 text-sky-300 border border-blue-500/30">${escapeHtml(scene.label)}</span>
+          <span class="text-[11px] font-mono text-slate-400">${scene.startOffset}s – ${scene.endOffset}s</span>
         </div>
-        <button class="jump-scene text-[11px] text-cyan-300 hover:underline font-medium">Jump ▶</button>
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer">
+            <input type="checkbox" ${scene.showGraphic ? 'checked' : ''} class="scene-show-graphic accent-blue-500" />
+            Graphic
+          </label>
+          <button class="jump-scene text-[11px] text-sky-400 hover:underline font-semibold">Jump ▶</button>
+        </div>
       </div>
+
       <div class="grid grid-cols-2 gap-2 text-xs">
         <div>
-          <label class="text-[10px] text-slate-400 block mb-0.5">Motion Graphic Text</label>
-          <input type="text" value="${escapeHtml(scene.graphicText)}" class="scene-graphic-text w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs focus:border-purple-400 outline-none" />
+          <label class="text-[10px] text-slate-400 block mb-0.5">Overlay Text (if enabled)</label>
+          <input type="text" value="${escapeHtml(scene.graphicText || '')}" placeholder="Optional key callout" class="scene-graphic-text w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none focus:border-blue-400" />
         </div>
         <div>
-          <label class="text-[10px] text-slate-400 block mb-0.5">Camera Motion</label>
+          <label class="text-[10px] text-slate-400 block mb-0.5">Camera Cut / Motion</label>
           <select class="scene-cam w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1 text-white text-xs outline-none">
-            <option value="punch-in" ${scene.cameraMotion === 'punch-in' ? 'selected' : ''}>Punch-In Zoom</option>
+            <option value="punch-in" ${scene.cameraMotion === 'punch-in' ? 'selected' : ''}>Punch-In (108%)</option>
             <option value="slow-zoom" ${scene.cameraMotion === 'slow-zoom' ? 'selected' : ''}>Slow Push-In</option>
-            <option value="split-focus" ${scene.cameraMotion === 'split-focus' ? 'selected' : ''}>Dynamic Pulse</option>
-            <option value="shake-impact" ${scene.cameraMotion === 'shake-impact' ? 'selected' : ''}>Impact Shake</option>
+            <option value="clean-cut" ${scene.cameraMotion === 'clean-cut' ? 'selected' : ''}>Locked Clean Shot</option>
           </select>
         </div>
       </div>
-      <div class="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
-        <span>🔊 SFX: <strong class="text-slate-200">${escapeHtml(scene.sfx || 'whoosh')}</strong></span>
-        <span>✨ ${escapeHtml(scene.graphicType)}</span>
+
+      <div class="text-[11px] space-y-1 text-slate-300 bg-black/30 rounded-lg p-2 border border-white/5">
+        <div><strong class="text-sky-300">What:</strong> ${escapeHtml(scene.what || scene.directorNote || '')}</div>
+        <div><strong class="text-sky-300">How:</strong> ${escapeHtml(scene.how || '')}</div>
+        <div><strong class="text-sky-300">Why:</strong> ${escapeHtml(scene.why || '')}</div>
+        <div class="text-slate-400 pt-0.5">🔊 SFX Cue: <span class="text-slate-200">${escapeHtml(scene.sfx || 'none')}</span></div>
       </div>
-      <p class="text-[11px] text-slate-400 leading-relaxed">${escapeHtml(scene.directorNote)}</p>
     `;
 
     div.querySelector('.jump-scene').addEventListener('click', () => {
       state.clipTime = scene.startOffset + 0.05;
       if (state.mediaUrl && el.hiddenMediaVideo.src) {
         el.hiddenMediaVideo.currentTime = reel.startSec + state.clipTime;
+      }
+      drawCurrentFrame();
+    });
+
+    div.querySelector('.scene-show-graphic').addEventListener('change', (e) => {
+      reel.scenes[sIdx].showGraphic = e.target.checked;
+      if (e.target.checked && reel.scenes[sIdx].graphicType === 'none') {
+        reel.scenes[sIdx].graphicType = 'editorial-stat';
       }
       drawCurrentFrame();
     });
@@ -547,11 +696,8 @@ function renderStoryboardPanel(reel) {
 }
 
 function togglePlayback() {
-  if (state.isPlaying) {
-    stopPlayback();
-  } else {
-    startPlayback();
-  }
+  if (state.isPlaying) stopPlayback();
+  else startPlayback();
 }
 
 function startPlayback() {
@@ -615,13 +761,14 @@ function drawCurrentFrame() {
       ...state.config,
       captionStyle: el.captionStyleSelect.value,
       accentColor: el.accentColorInput.value,
+      panX: reel.panX || 0,
     },
     showSafeZones: state.showSafeZones,
   });
 }
 
-async function handleExportSingle() {
-  const reel = getActiveReel();
+async function handleExportSingle(idx = state.activeReelIdx) {
+  const reel = state.reels[idx];
   if (!reel || state.isExporting) return;
   stopPlayback();
   state.isExporting = true;
@@ -635,16 +782,17 @@ async function handleExportSingle() {
       isAudioOnly: state.isAudioOnly,
       settings: {
         ...state.config,
-        captionStyle: el.captionStyleSelect.value,
-        accentColor: el.accentColorInput.value,
+        captionStyle: reel.captionStyle || el.captionStyleSelect.value,
+        accentColor: reel.accentColor || el.accentColorInput.value,
+        panX: reel.panX || 0,
       },
       resolution: { width: w || 1080, height: h || 1920 },
       onProgress: (pct, msg) => setStatus(pct, msg),
     });
     triggerDownload(result.blob, result.filename);
-    setStatus(100, `Exported "${result.filename}" — 100% Free, Zero Watermark!`);
+    setStatus(100, `Downloaded "${result.filename}" — Zero Watermark, Ready for IG / FB / TikTok!`);
   } catch (err) {
-    setStatus(0, `Export failed: ${err.message}`);
+    setStatus(0, `Export error: ${err.message}`);
   } finally {
     state.isExporting = false;
     el.exportCurrentBtn.disabled = false;
@@ -670,6 +818,7 @@ async function handleBatchExport() {
           ...state.config,
           captionStyle: reel.captionStyle || state.config.captionStyle,
           accentColor: reel.accentColor || state.config.accentColor,
+          panX: reel.panX || 0,
         },
         resolution: { width: w || 1080, height: h || 1920 },
         onProgress: (pct, msg) => setStatus(pct, `Batch (${i + 1}/${targets.length}): ${msg}`),
