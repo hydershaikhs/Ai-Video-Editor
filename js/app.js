@@ -47,12 +47,13 @@ const state = {
   isExporting: false,
   activeRightTab: 'storyboard',
   previewAudioCtx: null,
+  serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false },
   config: {
-    provider: 'local',
+    provider: 'groq', // 'groq' | 'gemini' | 'claude' | 'local'
     geminiKey: '',
     groqKey: '',
     claudeKey: '',
-    useVercelApi: false,
+    useVercelApi: true,
     accentColor: '#3B82F6',
     fontSize: 62,
     enableZoom: true,
@@ -68,15 +69,26 @@ let renderer = null;
 const speakerTracker = new ActiveSpeakerTracker();
 const sfxEngine = new CinemaSoundEngine();
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   cacheElements();
   loadSavedConfig();
   renderer = new ReelCanvasRenderer(el.previewCanvas);
   bindEvents();
   syncControlsFromConfig();
   renderTemplateGallery();
+  await detectServerCapabilities();
   loadDemoPodcast(false);
 });
+
+async function detectServerCapabilities() {
+  if (location.protocol === 'file:') return;
+  try {
+    const res = await fetch('/api/status');
+    if (res.ok) {
+      state.serverCapabilities = await res.json();
+    }
+  } catch {}
+}
 
 function cacheElements() {
   const ids = [
@@ -211,14 +223,18 @@ function bindEvents() {
   el.openSettingsBtn.addEventListener('click', () => el.settingsModal.classList.remove('hidden'));
   el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
   el.saveSettingsBtn.addEventListener('click', () => {
-    state.config.provider = el.providerSelect.value;
     state.config.geminiKey = el.geminiKeyInput.value.trim();
     state.config.groqKey = el.groqKeyInput.value.trim();
     state.config.claudeKey = el.claudeKeyInput.value.trim();
     state.config.useVercelApi = el.useVercelApiCheck.checked;
+    let chosenProvider = el.providerSelect.value;
+    if (chosenProvider === 'local' && state.config.groqKey) chosenProvider = 'groq';
+    else if (chosenProvider === 'local' && state.config.geminiKey) chosenProvider = 'gemini';
+    state.config.provider = chosenProvider;
+    el.providerSelect.value = chosenProvider;
     saveConfig();
     el.settingsModal.classList.add('hidden');
-    setStatus(100, `AI Engine saved: ${state.config.provider.toUpperCase()} mode active.`);
+    setStatus(100, `AI Engine saved: ${state.config.provider.toUpperCase()} ready!`);
   });
 
   el.openTranscriptBtn.addEventListener('click', () => el.transcriptModal.classList.remove('hidden'));
@@ -483,25 +499,53 @@ async function handleMediaUpload(file) {
     el.hiddenMediaVideo.src = info.url;
     el.hiddenMediaVideo.muted = false;
 
-    const hasGroq = Boolean(state.config.groqKey || state.config.useVercelApi);
+    const useServerGroq = Boolean(state.config.useVercelApi && state.serverCapabilities.hasGroq);
+    const hasGroq = Boolean(state.config.groqKey || useServerGroq);
     if (hasGroq) {
       setStatus(12, 'Extracting lightweight speech chunks locally...');
       const chunks = await extractAudioChunks(file, state.durationSec, (pct, m) => setStatus(Math.round(pct * 0.4), m));
       const segments = await transcribeChunksWithGroq({
         chunks,
         groqKey: state.config.groqKey,
-        useVercelApi: state.config.useVercelApi,
+        useVercelApi: useServerGroq && !state.config.groqKey,
         onProgress: (pct, m) => setStatus(40 + Math.round(pct * 0.4), m),
       });
       state.segments = segments;
       await runViralAnalysis(true);
     } else {
-      setStatus(100, 'Video ready! Add your Free Groq Key in AI Settings for auto-transcription, OR paste YouTube/Podcast Transcript/SRT.');
-      el.transcriptModal.classList.remove('hidden');
+      // Zero-blocking instant 5-clip timeline extraction even without API key
+      state.segments = buildAutoHighlightSegments(state.durationSec);
+      await runViralAnalysis(false);
+      setStatus(
+        100,
+        'Video loaded with 5 auto-sliced clips! For automatic AI speech transcription & viral hooks, add your Groq key in ⚙ AI Keys (or Vercel GROQ_API_KEY).'
+      );
     }
   } catch (err) {
     setStatus(0, `${err.message}`);
   }
+}
+
+function buildAutoHighlightSegments(durationSec) {
+  const total = Math.max(150, durationSec || 1800);
+  const zones = [0.08, 0.28, 0.48, 0.68, 0.85];
+  const sampleLines = [
+    'Opening hook highlight from your uploaded podcast episode.',
+    'Key problem-solving insight extracted from the conversation.',
+    'Candid reaction moment ready for split-screen and active cuts.',
+    'Contrarian takeaway from the second half of the episode.',
+    'Strong closing punchline ready for Instagram & TikTok.',
+  ];
+  return zones.map((pct, i) => {
+    const start = Number((total * pct).toFixed(1));
+    const end = Number(Math.min(total, start + 26).toFixed(1));
+    return {
+      start,
+      end,
+      text: sampleLines[i],
+      words: interpolateWords(sampleLines[i], start, end),
+    };
+  });
 }
 
 async function handleManualTranscriptAnalyze() {
@@ -542,7 +586,7 @@ async function loadDemoPodcast(notify = true) {
 
 async function runViralAnalysis(showStatus = true) {
   try {
-    const provider = state.config.provider;
+    let provider = state.config.provider;
     const apiKey =
       provider === 'gemini'
         ? state.config.geminiKey
@@ -552,11 +596,21 @@ async function runViralAnalysis(showStatus = true) {
         ? state.config.claudeKey
         : '';
 
+    const serverCanRun =
+      state.config.useVercelApi &&
+      ((provider === 'groq' && state.serverCapabilities.hasGroq) ||
+        (provider === 'gemini' && state.serverCapabilities.hasGemini) ||
+        (provider === 'claude' && state.serverCapabilities.hasClaude));
+
+    if (!apiKey && !serverCanRun) {
+      provider = 'local';
+    }
+
     const result = await analyzePodcastForViralReels({
       segments: state.segments,
       provider,
       apiKey,
-      useVercelApi: state.config.useVercelApi,
+      useVercelApi: serverCanRun && !apiKey,
       durationSec: state.durationSec,
       preferredTemplate: 'auto-unique',
       onProgress: (pct, msg) => {
