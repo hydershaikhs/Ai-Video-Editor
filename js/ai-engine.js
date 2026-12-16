@@ -285,19 +285,25 @@ export async function analyzePodcastForViralReels({
     const data = await res.json();
     rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   } else if (provider === 'groq') {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        temperature: 0.45,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: VIRAL_STORYBOARD_PROMPT },
-          { role: 'user', content: `TRANSCRIPT:\n${compactTranscript}` },
-        ],
-      }),
-    });
+    const callGroq = async (model) =>
+      fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0.45,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: VIRAL_STORYBOARD_PROMPT },
+            { role: 'user', content: `TRANSCRIPT:\n${compactTranscript}` },
+          ],
+        }),
+      });
+
+    let res = await callGroq('openai/gpt-oss-120b');
+    if (!res.ok) {
+      res = await callGroq('llama-3.3-70b-versatile');
+    }
     if (!res.ok) throw new Error(`Groq error: ${(await res.text()).slice(0, 180)}`);
     const data = await res.json();
     rawJsonText = data?.choices?.[0]?.message?.content || '';
