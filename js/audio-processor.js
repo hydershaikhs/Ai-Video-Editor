@@ -1,8 +1,8 @@
 /**
- * Fast 2-3 Hour Podcast Audio & Transcript Processor (Client-Side)
- * - <= 380 MB: Instant native AudioContext 16kHz Mono WAV chunking (~3.6 MB per 110s)
- * - > 380 MB (2-3 Hour HD Video): Streams lightweight audio via MediaElement/FFmpeg.wasm
- *   or time-windowed fallback so multi-GB videos never hit Vercel's 4.5 MB limit.
+ * 1-3 Hour Podcast Audio Chunker & Transcript Parser (Client-Side)
+ * - <= 220 MB: Fast native AudioContext 16kHz Mono WAV chunking (~3.5 MB / 110s)
+ * - > 220 MB (Up to 4 GB 3-hour MP4/MOV): Uses FFmpeg.wasm WORKERFS mount (zero multi-GB RAM copy)
+ *   to extract compact 48kbps MP3 speech chunks (~660 KB / 110s) cleanly under Vercel's 4.5 MB limit.
  */
 
 export function formatTimecode(seconds) {
@@ -55,7 +55,7 @@ export async function probeMediaFile(file) {
 
     el.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Could not read media file. Supported: MP4, WebM, MOV, MP3, WAV, M4A.'));
+      reject(new Error('Unsupported or corrupted media file. Supported: MP4, WebM, MOV, MP3, WAV, M4A.'));
     };
 
     el.src = url;
@@ -93,21 +93,34 @@ export function encodeWav16k(samples, sampleRate = 16000) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+let sharedFfmpeg = null;
+export async function getFFmpegInstance(onLog = () => {}) {
+  if (sharedFfmpeg) return sharedFfmpeg;
+  const { FFmpeg } = await import('https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js');
+  const ffmpeg = new FFmpeg();
+  ffmpeg.on('log', ({ message }) => onLog(message));
+  await ffmpeg.load({
+    coreURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js',
+    wasmURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.wasm',
+  });
+  sharedFfmpeg = ffmpeg;
+  return ffmpeg;
+}
+
 /**
- * Extract fast lightweight 16kHz audio chunks.
- * Each 110s chunk is ~3.52 MB WAV (safely under Vercel's 4.5 MB limit & Groq's 25 MB limit).
+ * Extract lightweight 16kHz speech chunks without ever sending multi-GB video to Vercel.
  */
 export async function extractAudioChunks(file, durationSec, onProgress = () => {}) {
-  const MAX_DIRECT_DECODE_BYTES = 380 * 1024 * 1024;
-  const CHUNK_SECONDS = 110;
+  const MAX_DIRECT_DECODE_BYTES = 220 * 1024 * 1024;
+  const CHUNK_SECONDS = 110; // ~3.52 MB WAV or ~0.66 MB MP3 (< 4.5 MB Vercel limit)
 
   if (file.size <= MAX_DIRECT_DECODE_BYTES) {
     try {
-      onProgress(12, 'Reading podcast audio stream...');
+      onProgress(10, 'Decoding audio track in browser...');
       const arrayBuf = await file.arrayBuffer();
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx({ sampleRate: 16000 });
-      onProgress(35, 'Downsampling to fast 16kHz mono speech track...');
+      onProgress(32, 'Downsampling to 16kHz mono speech...');
       const decoded = await ctx.decodeAudioData(arrayBuf);
       const totalDuration = decoded.duration;
       const sampleRate = 16000;
@@ -140,26 +153,22 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
       }
       return chunks;
     } catch (err) {
-      console.warn('Direct AudioContext decode fallback:', err);
+      console.warn('Direct AudioContext decode fallback to FFmpeg WORKERFS:', err);
     }
   }
 
-  // Large 2-3 hour video (>380MB): Try lightweight FFmpeg.wasm audio extraction from CDN
+  // Large 1-3 hour video (>220MB): Zero-RAM-copy WORKERFS mount via FFmpeg.wasm
+  onProgress(15, 'Large podcast detected — mounting file stream via FFmpeg.wasm (no RAM spike)...');
+  const ffmpeg = await getFFmpegInstance();
   try {
-    onProgress(15, 'Large 2-3 hr video detected — loading fast browser audio extractor...');
-    const { FFmpeg } = await import('https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js');
-    const { fetchFile } = await import('https://unpkg.com/@ffmpeg/util@0.12.1/dist/esm/index.js');
-    const ffmpeg = new FFmpeg();
-    await ffmpeg.load({
-      coreURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js',
-      wasmURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.wasm',
-    });
+    await ffmpeg.createDir('/input');
+  } catch {}
+  await ffmpeg.mount('WORKERFS', { files: [file] }, '/input');
 
-    onProgress(35, 'Extracting compact MP3 speech chunks (zero multi-GB upload)...');
-    const inputName = 'podcast_input' + (file.name.match(/\.[^.]+$/)?.[0] || '.mp4');
-    await ffmpeg.writeFile(inputName, await fetchFile(file));
+  try {
+    onProgress(35, 'Extracting compact 48kbps MP3 speech chunks...');
     await ffmpeg.exec([
-      '-i', inputName,
+      '-i', `/input/${file.name}`,
       '-vn',
       '-ar', '16000',
       '-ac', '1',
@@ -171,7 +180,7 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
     ]);
 
     const chunks = [];
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 240; i++) {
       const name = `out_${String(i).padStart(3, '0')}.mp3`;
       try {
         const data = await ffmpeg.readFile(name);
@@ -183,22 +192,22 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
           blob: new Blob([data.buffer], { type: 'audio/mpeg' }),
           filename: name,
         });
+        await ffmpeg.deleteFile(name);
       } catch {
         break;
       }
     }
-    if (chunks.length > 0) {
-      onProgress(100, `Extracted ${chunks.length} lightweight MP3 chunks!`);
-      return chunks;
-    }
-  } catch (err) {
-    console.warn('FFmpeg.wasm extraction unavailable, using direct slice fallback:', err);
-  }
 
-  // Final graceful fallback: prompt user to paste SRT if browser blocks huge 2GB decode
-  throw new Error(
-    'This 2-3 hr video is over 380 MB and browser FFmpeg could not initialize. Tip: Use "Paste Transcript / SRT" (or upload an MP3/M4A audio extract) for instant 5-clip analysis!'
-  );
+    if (!chunks.length) {
+      throw new Error('FFmpeg produced zero audio chunks. Ensure the file has an audio track.');
+    }
+    onProgress(100, `Extracted ${chunks.length} lightweight MP3 speech chunks!`);
+    return chunks;
+  } finally {
+    try {
+      await ffmpeg.unmount('/input');
+    } catch {}
+  }
 }
 
 export function parseTranscriptText(rawText) {
@@ -289,5 +298,36 @@ export function interpolateWords(text, start, end) {
     const item = { word, start: t, end: t + wDur };
     t += wDur;
     return item;
+  });
+}
+
+/**
+ * Re-align edited subtitle text onto existing word timestamps without destroying timing sync.
+ */
+export function alignEditedWords(newText, existingWords = [], clipDuration = 25) {
+  const newTokens = newText.split(/\s+/).filter(Boolean);
+  if (!newTokens.length) return [];
+  if (!existingWords.length) return interpolateWords(newText, 0, clipDuration);
+
+  // If word count matches closely, keep exact timestamps 1:1
+  if (newTokens.length === existingWords.length) {
+    return newTokens.map((word, i) => ({
+      word,
+      start: existingWords[i].start,
+      end: existingWords[i].end,
+    }));
+  }
+
+  // Otherwise map across original word start/end span proportionally
+  const firstStart = existingWords[0].start;
+  const lastEnd = Math.max(firstStart + 1, existingWords[existingWords.length - 1].end);
+  return newTokens.map((word, idx) => {
+    const pos = idx / newTokens.length;
+    const nextPos = (idx + 1) / newTokens.length;
+    const refA = existingWords[Math.min(existingWords.length - 1, Math.floor(pos * existingWords.length))];
+    const refB = existingWords[Math.min(existingWords.length - 1, Math.floor(nextPos * existingWords.length))];
+    const start = refA.start;
+    const end = Math.max(start + 0.12, refB.end <= start ? start + (lastEnd - firstStart) / newTokens.length : refB.end);
+    return { word, start, end };
   });
 }
