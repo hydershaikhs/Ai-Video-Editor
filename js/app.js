@@ -1,5 +1,10 @@
 import { extractAudioChunks, formatTimecode, parseTranscriptText, probeMediaFile } from './audio-processor.js';
-import { analyzePodcastForViralReels, regenerateSingleClipDirector, transcribeChunksWithGroq } from './ai-engine.js';
+import {
+  analyzePodcastForViralReels,
+  regenerateSingleClipDirector,
+  transcribeChunksWithGroq,
+  transcribeWithDeepgram,
+} from './ai-engine.js';
 import { BRollManager } from './broll-engine.js';
 import { EDITING_KNOWLEDGE_BASE, EDITING_PERSONALITIES, loadCreativePreferences } from './editing-knowledge-base.js';
 import { VideoEditorController } from './editor-ui.js';
@@ -34,6 +39,7 @@ const state = {
   config: {
     provider: 'groq',
     groqKey: '',
+    deepgramKey: '',
     pexelsKey: '',
     geminiKey: '',
     claudeKey: '',
@@ -315,17 +321,19 @@ async function runWizardAnalysis() {
     let durationSec = segments?.length ? segments[segments.length - 1].end : state.pendingWizardFile?.info?.duration || 0;
 
     if (!segments && state.pendingWizardFile) {
+      const hasDeepgram = Boolean(state.config.deepgramKey);
       if (!state.config.groqKey && state.config.useVercelApi && !state.serverCapabilities.hasGroq) {
         await detectServerStatus();
       }
       const useServerGroq = Boolean(state.config.useVercelApi && state.serverCapabilities.hasGroq);
-      if (!state.config.groqKey && !useServerGroq) {
-        throw new Error('Groq API key not configured. Add GROQ_API_KEY in Vercel Env (then Redeploy) or paste it in Settings.');
+      if (!hasDeepgram && !state.config.groqKey && !useServerGroq) {
+        throw new Error('Transcription key not configured. Add GROQ_API_KEY in Vercel Env (or Settings), or add a Deepgram key.');
       }
 
       const useProxy = useServerGroq && !state.config.groqKey;
       const file = state.pendingWizardFile.file;
-      const fileSig = `${file.name}|${file.size}|${useProxy ? 'proxy' : 'direct'}`;
+      const engineTag = hasDeepgram ? 'deepgram' : (useProxy ? 'proxy' : 'direct');
+      const fileSig = `${file.name}|${file.size}|${engineTag}`;
       let chunks;
 
       if (state.pendingChunkCache?.fileSig === fileSig && state.pendingChunkCache.chunks?.length) {
@@ -333,28 +341,37 @@ async function runWizardAnalysis() {
         const doneCount = state.pendingChunkCache.results.filter(Boolean).length;
         updateWiz(35, `Resuming from saved cache (${doneCount}/${chunks.length} chunks already transcribed)...`);
       } else {
-        updateWiz(10, 'Extracting speech chunks locally...');
+        updateWiz(10, hasDeepgram ? 'Extracting single fast 24kbps speech track...' : 'Extracting compact 24kbps speech chunks locally...');
         chunks = await extractAudioChunks(
           file,
           durationSec,
           (p, m) => updateWiz(Math.round(p * 0.35), m),
-          { useVercelProxy: useProxy }
+          { useVercelProxy: useProxy, singleAudio: hasDeepgram }
         );
         state.pendingChunkCache = { fileSig, chunks, results: new Array(chunks.length) };
       }
       if (state.cancelRequested) return;
 
-      segments = await transcribeChunksWithGroq({
-        chunks,
-        groqKey: state.config.groqKey,
-        useVercelApi: useProxy,
-        captionLanguage: lang,
-        existingResults: state.pendingChunkCache.results,
-        onChunkDone: (idx, item) => {
-          if (state.pendingChunkCache) state.pendingChunkCache.results[idx] = item;
-        },
-        onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
-      });
+      if (hasDeepgram) {
+        segments = await transcribeWithDeepgram({
+          chunks,
+          deepgramKey: state.config.deepgramKey,
+          captionLanguage: lang,
+          onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
+        });
+      } else {
+        segments = await transcribeChunksWithGroq({
+          chunks,
+          groqKey: state.config.groqKey,
+          useVercelApi: useProxy,
+          captionLanguage: lang,
+          existingResults: state.pendingChunkCache.results,
+          onChunkDone: (idx, item) => {
+            if (state.pendingChunkCache) state.pendingChunkCache.results[idx] = item;
+          },
+          onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
+        });
+      }
     }
 
     if (state.cancelRequested) return;
@@ -672,6 +689,7 @@ function bindProjectsSettingsAndAuth() {
   document.getElementById('setDefaultLang').value = state.config.captionLanguage;
   document.getElementById('setProvider').value = state.config.provider;
   document.getElementById('setGroqKey').value = state.config.groqKey;
+  document.getElementById('setDeepgramKey').value = state.config.deepgramKey || '';
   document.getElementById('setPexelsKey').value = state.config.pexelsKey;
   document.getElementById('setGeminiKey').value = state.config.geminiKey;
   document.getElementById('setUseVercel').checked = state.config.useVercelApi;
@@ -685,6 +703,7 @@ function bindProjectsSettingsAndAuth() {
     state.config.captionLanguage = document.getElementById('setDefaultLang').value;
     state.config.provider = document.getElementById('setProvider').value;
     state.config.groqKey = document.getElementById('setGroqKey').value.trim();
+    state.config.deepgramKey = document.getElementById('setDeepgramKey').value.trim();
     state.config.pexelsKey = document.getElementById('setPexelsKey').value.trim();
     state.config.geminiKey = document.getElementById('setGeminiKey').value.trim();
     state.config.useVercelApi = document.getElementById('setUseVercel').checked;
