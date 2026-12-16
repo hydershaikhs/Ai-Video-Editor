@@ -25,6 +25,7 @@ export async function exportReelVideo({
   reel,
   mediaUrl = null,
   isAudioOnly = true,
+  brollManager = null,
   settings = {},
   resolution = { width: 1080, height: 1920 },
   onProgress = () => {},
@@ -123,16 +124,19 @@ export async function exportReelVideo({
         transition: activeScene?.transition || 'smooth',
       });
 
+      const brollAsset =
+        brollManager && activeScene?.visualMode === 'broll-cutaway' && activeScene?.brollQuery
+          ? brollManager.getAsset(activeScene.brollQuery)
+          : null;
+
       renderer.renderFrame({
         reel,
         clipTimeSec: clipTime,
         videoEl: mediaEl,
         isAudioOnly,
+        brollAsset,
         settings: {
           ...settings,
-          cropMode: reel.cropMode || settings.cropMode,
-          captionStyle: reel.captionStyle || settings.captionStyle,
-          hookStyle: reel.hookStyle || settings.hookStyle,
           hostLeftPan: reel.hostLeftPan ?? -56,
           guestRightPan: reel.guestRightPan ?? 56,
         },
