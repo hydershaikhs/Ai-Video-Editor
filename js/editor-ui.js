@@ -10,7 +10,7 @@ import {
   EDITING_PERSONALITIES,
   runPreExportQualityControl,
 } from './editing-knowledge-base.js';
-import { buildReelSrt, buildStoryboardSheet, exportReelVideo, triggerDownload } from './exporter.js';
+import { buildReelSrt, buildStoryboardSheet, triggerDownload, verifyAndAutoRepairReelMp4 } from './exporter.js';
 import { CinemaSoundEngine } from './sound-design.js';
 import { ActiveSpeakerTracker } from './speaker-tracker.js';
 
@@ -46,7 +46,7 @@ export class VideoEditorController {
       'edEmphasisInput', 'edScriptTextarea', 'edApplyScriptBtn',
       'edOrigVol', 'edMusicVol', 'edSfxVol', 'edMuteOrigBtn', 'edMuteMusicBtn', 'edMuteSfxBtn', 'edMusicMoodSelect',
       'edRunQcBtn', 'edQcList', 'edFeedbackInput', 'edApplyFeedbackBtn',
-      'edPreviewQuality', 'edSafeZoneBtn', 'edResetClipBtn', 'edCanvas', 'edVideoEl', 'edPlayBtn', 'edScrubber', 'edTimeLabel',
+      'edPreviewQuality', 'edSafeZoneBtn', 'edResetClipBtn', 'edCanvas', 'edVideoEl', 'edPlayBtn', 'edScrubber', 'edTimeLabel', 'edToggleAdvancedBtn', 'edAdvancedPropsPanel',
       'edHookInput', 'edPersonalitySelect', 'edAutoFacesBtn', 'edSwapFacesBtn', 'edSpeakerConfNote',
       'edHostPanInput', 'edGuestPanInput', 'edHostPanLbl', 'edGuestPanLbl',
       'edFontSelect', 'edHighlightColor', 'edSubMainColor', 'edSubStyleSelect', 'edSubPosSelect', 'edSubAnimSelect', 'edSubBgSelect',
@@ -176,6 +176,13 @@ export class VideoEditorController {
       this.onProjectMutated();
       this.onStatus(100, 'Clip reset to initial Creative Director cut.');
     });
+
+    if (this.el.edToggleAdvancedBtn && this.el.edAdvancedPropsPanel) {
+      this.el.edToggleAdvancedBtn.addEventListener('click', () => {
+        const isHidden = this.el.edAdvancedPropsPanel.classList.toggle('hidden');
+        this.el.edToggleAdvancedBtn.textContent = isHidden ? 'Show Advanced Controls' : 'Hide Advanced Controls';
+      });
+    }
 
     this.el.edPlayBtn.addEventListener('click', () => (this.isPlaying ? this.stop() : this.play()));
 
@@ -851,7 +858,7 @@ export class VideoEditorController {
     const [w, h] = this.el.edPreviewQuality.value.split('x').map(Number);
     const exportRes = w >= 1080 ? { width: 1080, height: 1920 } : { width: 1080, height: 1920 };
     try {
-      const res = await exportReelVideo({
+      const res = await verifyAndAutoRepairReelMp4({
         reel,
         segments: this.state.activeProject?.segments || [],
         mediaUrl: this.state.mediaUrl,
@@ -859,11 +866,12 @@ export class VideoEditorController {
         brollManager: this.brollManager,
         settings: this.state.config,
         resolution: exportRes,
+        captionLanguage: this.state.activeProject?.language || this.state.config.captionLanguage,
         onProgress: (p, m) => this.onStatus(p, m),
       });
       triggerDownload(res.blob, res.filename);
       this.onExportCompleted();
-      this.onStatus(100, `Exported ${res.filename}`);
+      this.onStatus(100, `Exported & Verified ${res.filename} (${res.qcReport.summary})`);
     } catch (err) {
       this.onStatus(0, `Export failed: ${err.message}`);
     }
