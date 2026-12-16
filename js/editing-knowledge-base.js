@@ -4,6 +4,8 @@
  * and Pre-Export 10-Point Quality Control Reviewer.
  */
 
+import { computeSourceCropRect } from './speaker-tracker.js';
+
 export const EDITING_KNOWLEDGE_BASE = {
   A_HookPsychology: [
     'Open in medias res on a complete high-stakes claim, problem, question, or contradiction — never greetings or slow preambles.',
@@ -194,9 +196,17 @@ export function runPreExportQualityControl(reel) {
   }
   checks.push({ id: 5, name: 'Subtitle Sync', ok: true, note: timingFixed ? 'Auto-aligned overlapping word timings.' : 'Monotonic word timing verified.' });
 
-  // 6. Speaker framing
+  // 6. Speaker framing + Centering verification
   const framingOk = (reel.scenes || []).every((s) => Boolean(s.speakerFocus));
-  checks.push({ id: 6, name: 'Speaker Framing', ok: framingOk, note: 'Single-speaker center framing configured per beat.' });
+  let centerNote = 'Single-speaker center framing configured per beat.';
+  let centerOk = framingOk;
+  if (reel.speakerProfile?.speakerA) {
+    const cA = computeSourceCropRect(1920, 1080, 1080, 1920, reel.speakerProfile.speakerA, 1.05);
+    const cB = computeSourceCropRect(1920, 1080, 1080, 1920, reel.speakerProfile.speakerB || reel.speakerProfile.speakerA, 1.05);
+    centerOk = framingOk && cA.screenFaceX >= 220 && cA.screenFaceX <= 860 && cB.screenFaceX >= 220 && cB.screenFaceX <= 860;
+    centerNote = `Verified crop center: A→${Math.round(cA.screenFaceX)}px, B→${Math.round(cB.screenFaceX)}px of 1080px${reel.speakerProfile.uncertain ? ' (wide safe)' : ''}.`;
+  }
+  checks.push({ id: 6, name: 'Speaker Framing & Centering', ok: centerOk, note: centerNote });
 
   // 7. Visual / B-roll relevance (auto-fix empty B-roll query)
   for (const s of reel.scenes || []) {
@@ -207,7 +217,8 @@ export function runPreExportQualityControl(reel) {
   checks.push({ id: 7, name: 'Visual & B-Roll Relevance', ok: true, note: 'Every B-roll beat has a valid contextual query or clean speaker fallback.' });
 
   // 8. Motion graphics restraint (ensure at least 50% of reel keeps clean speaker delivery)
-  const graphicCount = (reel.scenes || []).filter((s) => s.visualMode === 'cinema-quote-card' || s.visualMode === 'kinetic-data-arc' || s.visualMode === 'speaker-takeaway').length;
+  const gfxModes = new Set(['kinetic-callout', 'stat-counter', 'growth-chart', 'process-flow', 'comparison-vs', 'speaker-takeaway', 'cinema-quote-card', 'kinetic-data-arc']);
+  const graphicCount = (reel.scenes || []).filter((s) => gfxModes.has(s.visualMode)).length;
   const restraintOk = graphicCount <= 2;
   checks.push({ id: 8, name: 'Motion Graphics Restraint', ok: restraintOk, note: restraintOk ? `${graphicCount} restrained motion beat(s).` : 'More than 2 graphic beats — consider simplifying.' });
 
