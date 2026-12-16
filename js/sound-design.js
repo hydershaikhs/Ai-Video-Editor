@@ -38,6 +38,9 @@ export class CinemaSoundEngine {
       this._playImpact(ctx, out, now, volume * 0.65);
     } else if (type === 'soft-pop' || type === 'pop-click') {
       this._playPop(ctx, out, now, volume * 0.4);
+    } else if (type === 'camera-shutter') {
+      this._playPop(ctx, out, now, volume * 0.35);
+      this._playWhoosh(ctx, out, now + 0.04, 0.14, volume * 0.28);
     } else if (type === 'riser') {
       this._playWhoosh(ctx, out, now, 0.55, volume * 0.4, true);
     }
