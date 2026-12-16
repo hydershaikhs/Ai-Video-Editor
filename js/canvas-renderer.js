@@ -1,12 +1,13 @@
 /**
- * Cinema-Grade Single-Speaker & After-Effects Editorial Renderer
- * Inspired directly by @yoons.work & @kreatize_ podcast edits:
- * - Strict Single-Speaker 9:16 Centering (medium chest-up <-> tight close-up)
- * - Script-timed Pexels B-Roll Cutaways
- * - iOS Photos Viewer Wrapper + Serif Keyword Accent
- * - AE Kinetic Metaphor Path / Dotted-Grid + Masked Speaker Bullets
- * - Clean Mixed-Font Word-by-Word Subtitles with Important Word Highlights
- * - Zero Watermark, Zero Logo, Zero AI Clutter
+ * Original Black & Blue Single-Speaker Editorial & Kinetic Renderer
+ * Inspired by high-craft IG podcast reels (restraint, depth, typography hierarchy),
+ * evolved into a unique Black & Blue aesthetic (not a literal copy!):
+ * - `speaker-only`: Strict Single-Speaker 9:16 Centering (medium <-> tight)
+ * - `broll-cutaway`: Pexels Portrait B-Roll + subtle cinema chapter pill
+ * - `cinema-quote-card`: Original Black & Blue glass metaphor + RGB split keyword
+ * - `kinetic-data-arc`: Original 3D trajectory arc + milestone counter
+ * - `speaker-takeaway`: Circular masked speaker cutout + 3 animated points
+ * - Exact Word-by-Word Subtitles with Important Power-Word Highlights
  */
 
 export class ReelCanvasRenderer {
@@ -48,8 +49,6 @@ export class ReelCanvasRenderer {
       fontSize = 60,
       enableZoom = true,
       enableProgressBar = true,
-      hostLeftPan = reel.hostLeftPan ?? -56,
-      guestRightPan = reel.guestRightPan ?? 56,
     } = settings;
 
     const activeScene = this.getActiveScene(reel.scenes, clipTimeSec);
@@ -58,53 +57,43 @@ export class ReelCanvasRenderer {
     const sceneProgress = Math.min(1, sceneElapsed / sceneDur);
     const visualMode = activeScene?.visualMode || 'speaker-only';
 
-    // Zoom: medium (1.02) vs tight close-up (1.16) + gentle push-in
     let baseZoom = activeScene?.cropTightness === 'tight' ? 1.15 : 1.02;
-    if (enableZoom) {
-      baseZoom += 0.05 * sceneProgress;
-    }
+    if (enableZoom) baseZoom += 0.05 * sceneProgress;
 
     ctx.save();
     ctx.clearRect(0, 0, W, H);
 
     const hasVideoFrame = videoEl && !isAudioOnly && videoEl.readyState >= 2 && videoEl.videoWidth > 0;
 
-    // 1. Render Beat Visual Mode
     if (visualMode === 'broll-cutaway') {
-      this.drawBRollCutaway(ctx, W, H, brollAsset, sceneProgress, clipTimeSec, accentColor, activeScene?.brollQuery, scale);
-    } else if (visualMode === 'ios-viewer') {
-      this.drawIosViewerFrame(ctx, W, H, videoEl, hasVideoFrame, brollAsset, activePanX, activeSide, baseZoom, activeScene, clipTimeSec, accentColor, scale);
-    } else if (visualMode === 'ae-metaphor') {
-      this.drawAeMetaphorScene(ctx, W, H, sceneProgress, sceneElapsed, activeScene, accentColor, highlightColor, scale);
-    } else if (visualMode === 'speaker-bullets') {
+      this.drawBRollCutaway(ctx, W, H, brollAsset, sceneProgress, sceneElapsed, activeScene, accentColor, scale);
+    } else if (visualMode === 'cinema-quote-card') {
+      this.drawCinemaQuoteCard(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, baseZoom, sceneProgress, sceneElapsed, activeScene, accentColor, highlightColor, scale);
+    } else if (visualMode === 'kinetic-data-arc') {
+      this.drawKineticDataArc(ctx, W, H, sceneProgress, sceneElapsed, activeScene, accentColor, highlightColor, scale);
+    } else if (visualMode === 'speaker-takeaway') {
       this.drawMaskedSpeakerBullets(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, baseZoom, sceneProgress, activeScene, accentColor, highlightColor, scale);
     } else {
-      // `speaker-only`: Strict Single Active Speaker centered in 9:16
       if (hasVideoFrame) {
         this.drawCenteredSpeakerCrop(ctx, videoEl, 0, 0, W, H, baseZoom, activePanX);
       } else {
-        this.drawDemoSingleSpeaker(ctx, W, H, baseZoom, activePanX, activeSide, clipTimeSec, accentColor, scale, reel);
+        this.drawDemoSingleSpeaker(ctx, W, H, baseZoom, activeSide, accentColor, scale);
       }
     }
 
-    // Subtle flash-cut / transition feel on beat entry
     if (activeScene?.transition === 'flash-cut' && sceneElapsed < 0.12) {
-      ctx.fillStyle = `rgba(224, 242, 254, ${(1 - sceneElapsed / 0.12) * 0.3})`;
+      ctx.fillStyle = `rgba(224, 242, 254, ${(1 - sceneElapsed / 0.12) * 0.28})`;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Editorial subtle top & bottom gradient for subtitle legibility (skip heavy darken on white iOS frame)
-    if (visualMode !== 'ios-viewer') {
-      const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, 'rgba(5, 7, 11, 0.42)');
-      grad.addColorStop(0.24, 'rgba(5, 7, 11, 0)');
-      grad.addColorStop(0.65, 'rgba(5, 7, 11, 0.08)');
-      grad.addColorStop(1, 'rgba(5, 7, 11, 0.80)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-    }
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(5, 7, 11, 0.40)');
+    grad.addColorStop(0.24, 'rgba(5, 7, 11, 0)');
+    grad.addColorStop(0.65, 'rgba(5, 7, 11, 0.08)');
+    grad.addColorStop(1, 'rgba(5, 7, 11, 0.82)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
 
-    // 5px Sleek Top Retention Hairline
     if (enableProgressBar) {
       const pct = Math.min(1, Math.max(0, clipTimeSec / Math.max(1, reel.duration)));
       ctx.fillStyle = 'rgba(255,255,255,0.14)';
@@ -113,13 +102,11 @@ export class ReelCanvasRenderer {
       ctx.fillRect(0, 0, W * pct, 5 * scale);
     }
 
-    // Clean Editorial Opener Title (first 2.6s only, never boxy spam)
     if (clipTimeSec <= 2.8 && reel.hookOverlay && visualMode === 'speaker-only') {
-      this.drawCleanHookOpener(ctx, W, H, clipTimeSec, reel.hookOverlay, accentColor, scale);
+      this.drawCleanHookOpener(ctx, W, clipTimeSec, reel.hookOverlay, highlightColor, scale);
     }
 
-    // Script-Synced Editorial Word-by-Word Subtitles with Important Word Highlights
-    const subY = visualMode === 'ios-viewer' ? H * 0.72 : visualMode === 'speaker-bullets' ? H * 0.84 : H * 0.76;
+    const subY = visualMode === 'speaker-takeaway' ? H * 0.84 : H * 0.765;
     this.drawEditorialSubtitles(
       ctx,
       W,
@@ -127,11 +114,9 @@ export class ReelCanvasRenderer {
       reel.words,
       reel.emphasisWords || [],
       clipTimeSec,
-      accentColor,
       highlightColor,
       fontSize * scale,
-      scale,
-      visualMode === 'ios-viewer'
+      scale
     );
 
     if (showSafeZones) {
@@ -156,22 +141,13 @@ export class ReelCanvasRenderer {
     ctx.drawImage(video, dx + (dw - rw) / 2 + shiftX, dy + (dh - rh) / 2, rw, rh);
   }
 
-  drawDemoSingleSpeaker(ctx, W, H, zoom, activePanX, activeSide, t, accentColor, scale, reel) {
+  drawDemoSingleSpeaker(ctx, W, H, zoom, activeSide, accentColor, scale) {
     const bg = ctx.createRadialGradient(W / 2, H * 0.42, 40 * scale, W / 2, H * 0.5, H * 0.7);
     bg.addColorStop(0, activeSide === 'right' ? '#0D1B36' : '#0B1426');
     bg.addColorStop(1, '#05070B');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // Warm subtle studio rim bokeh
-    ctx.save();
-    ctx.fillStyle = activeSide === 'right' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(59, 130, 246, 0.16)';
-    ctx.beginPath();
-    ctx.arc(W * 0.25, H * 0.3, 180 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Centered Single Speaker Silhouette (Host OR Guest — strictly one!)
     const cx = W / 2;
     const cy = H * 0.45;
     const r = 185 * scale * zoom;
@@ -189,7 +165,6 @@ export class ReelCanvasRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Subtle Shure-style mic silhouette in bottom-right foreground (like @yoons.work / @kreatize_)
     ctx.fillStyle = '#030407';
     this.roundRectPath(ctx, W * 0.66, H * 0.62, 130 * scale, 210 * scale, 52 * scale);
     ctx.fill();
@@ -197,17 +172,16 @@ export class ReelCanvasRenderer {
     ctx.fillStyle = 'rgba(148,163,184,0.6)';
     ctx.font = `600 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
     ctx.textAlign = 'center';
-    const label = activeSide === 'right' ? 'SPEAKER B (CENTERED)' : 'SPEAKER A (CENTERED)';
-    ctx.fillText(label, W / 2, H * 0.06);
+    ctx.fillText(activeSide === 'right' ? 'SPEAKER B (CENTERED)' : 'SPEAKER A (CENTERED)', W / 2, H * 0.06);
     ctx.restore();
   }
 
-  drawBRollCutaway(ctx, W, H, brollAsset, progress, t, accentColor, query, scale) {
+  drawBRollCutaway(ctx, W, H, brollAsset, progress, elapsed, scene, accentColor, scale) {
     const zoom = 1.04 + 0.08 * progress;
     if (brollAsset?.video && brollAsset.video.readyState >= 2) {
       if (brollAsset.video.paused) brollAsset.video.play().catch(() => {});
       ctx.save();
-      ctx.filter = 'contrast(1.08) saturate(0.82) brightness(0.75)';
+      ctx.filter = 'contrast(1.1) saturate(0.82) brightness(0.74)';
       this.drawCenteredSpeakerCrop(ctx, brollAsset.video, 0, 0, W, H, zoom, 0);
       ctx.restore();
     } else if (brollAsset?.img && brollAsset.img.complete) {
@@ -215,11 +189,10 @@ export class ReelCanvasRenderer {
       const ih = brollAsset.img.naturalHeight;
       const s = Math.max(W / iw, H / ih) * zoom;
       ctx.save();
-      ctx.filter = 'contrast(1.08) saturate(0.82) brightness(0.75)';
+      ctx.filter = 'contrast(1.1) saturate(0.82) brightness(0.74)';
       ctx.drawImage(brollAsset.img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
       ctx.restore();
     } else {
-      // Moody cinema atmospheric B-roll fallback when Pexels key isn't set
       const bg = ctx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, '#040812');
       bg.addColorStop(0.5, '#0B162C');
@@ -227,9 +200,8 @@ export class ReelCanvasRenderer {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Architectural silhouette pillars + subtle light beam
       ctx.save();
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
       const beamX = W * (0.2 + 0.4 * progress);
       ctx.beginPath();
       ctx.moveTo(beamX, 0);
@@ -238,171 +210,157 @@ export class ReelCanvasRenderer {
       ctx.lineTo(beamX - 120 * scale, H);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    }
 
-      for (let i = 0; i < 6; i++) {
-        ctx.fillStyle = 'rgba(5, 8, 16, 0.72)';
-        const px = ((i * 220 - progress * 80) * scale) % (W + 100 * scale);
-        ctx.fillRect(px, 0, 58 * scale, H);
-      }
-
-      if (query) {
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.font = `600 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(`B-ROLL SCENE: ${query.toUpperCase()}`, W / 2, H * 0.08);
-      }
+    // Subtle floating editorial context tag
+    const tag = (scene?.displayKeyword || scene?.brollQuery || '').toUpperCase();
+    if (tag) {
+      const enter = Math.min(1, elapsed / 0.25);
+      ctx.save();
+      ctx.globalAlpha = enter * 0.92;
+      ctx.fillStyle = 'rgba(5, 7, 11, 0.72)';
+      ctx.strokeStyle = 'rgba(59, 130, 246, 0.45)';
+      ctx.lineWidth = 2 * scale;
+      ctx.font = `700 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
+      const tw = ctx.measureText(tag).width;
+      const pw = Math.min(W * 0.72, tw + 52 * scale);
+      this.roundRectPath(ctx, 52 * scale, 130 * scale, pw, 48 * scale, 12 * scale);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, 78 * scale, 154 * scale);
       ctx.restore();
     }
   }
 
-  drawIosViewerFrame(ctx, W, H, videoEl, hasVideoFrame, brollAsset, activePanX, activeSide, zoom, scene, t, accentColor, scale) {
-    // @kreatize_-inspired stark white iOS Photos Viewer wrapper
-    ctx.fillStyle = '#F8FAFC';
+  drawCinemaQuoteCard(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, zoom, progress, elapsed, scene, accentColor, highlightColor, scale) {
+    // Original Black & Blue editorial split-focus metaphor over dimmed active speaker
+    if (hasVideoFrame) {
+      ctx.save();
+      ctx.filter = 'blur(18px) brightness(0.32)';
+      this.drawCenteredSpeakerCrop(ctx, videoEl, 0, 0, W, H, zoom, activePanX);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#05070B';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Subtle radial sapphire glow
+    const glow = ctx.createRadialGradient(W / 2, H * 0.44, 30 * scale, W / 2, H * 0.44, 460 * scale);
+    glow.addColorStop(0, `${accentColor}26`);
+    glow.addColorStop(1, 'transparent');
+    ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
 
-    // iOS top bar
-    ctx.fillStyle = '#0F172A';
-    ctx.font = `700 ${Math.round(30 * scale)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillText('‹', 52 * scale, 118 * scale);
-    ctx.textAlign = 'center';
-    ctx.font = `600 ${Math.round(28 * scale)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText('Today', W / 2, 106 * scale);
-    ctx.fillStyle = '#64748B';
-    ctx.font = `500 ${Math.round(22 * scale)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText('20:30', W / 2, 140 * scale);
-    ctx.fillStyle = '#0F172A';
-    ctx.textAlign = 'right';
-    ctx.fillText('•••', W - 52 * scale, 118 * scale);
-
-    // Centered media window inside iOS viewer
-    const boxX = 48 * scale;
-    const boxY = 205 * scale;
-    const boxW = W - 96 * scale;
-    const boxH = H * 0.56;
+    // Floating editorial glass frame
+    const cardW = W * 0.84;
+    const cardH = 440 * scale;
+    const cx = (W - cardW) / 2;
+    const cy = H * 0.27;
+    const enter = Math.min(1, elapsed / 0.3);
+    const scalePop = 0.94 + 0.06 * (1 - Math.pow(1 - enter, 3));
 
     ctx.save();
-    this.roundRectPath(ctx, boxX, boxY, boxW, boxH, 28 * scale);
-    ctx.clip();
-    if (hasVideoFrame) {
-      this.drawCenteredSpeakerCrop(ctx, videoEl, boxX, boxY, boxW, boxH, zoom, activePanX);
-    } else if (brollAsset?.img && brollAsset.img.complete) {
-      const iw = brollAsset.img.naturalWidth;
-      const ih = brollAsset.img.naturalHeight;
-      const s = Math.max(boxW / iw, boxH / ih) * zoom;
-      ctx.drawImage(brollAsset.img, boxX + (boxW - iw * s) / 2, boxY + (boxH - ih * s) / 2, iw * s, ih * s);
-    } else {
-      this.drawDemoSingleSpeaker(ctx, boxW, boxH, zoom, activePanX, activeSide, t, accentColor, scale * 0.85, { category: '' });
-    }
+    ctx.translate(W / 2, cy + cardH / 2);
+    ctx.scale(scalePop, scalePop);
+    ctx.translate(-W / 2, -(cy + cardH / 2));
 
-    // Large bold white Serif accent keyword in top-right (inspired by @kreatize_ "Goal")
-    if (scene?.displayKeyword) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(0,0,0,0.45)';
-      ctx.shadowBlur = 16 * scale;
-      ctx.font = `italic 700 ${Math.round(68 * scale)}px Georgia, serif`;
-      ctx.textAlign = 'right';
-      ctx.fillText(scene.displayKeyword, boxX + boxW - 36 * scale, boxY + 96 * scale);
-    }
+    ctx.fillStyle = 'rgba(8, 12, 22, 0.86)';
+    ctx.strokeStyle = 'rgba(59, 130, 246, 0.45)';
+    ctx.lineWidth = 2.5 * scale;
+    this.roundRectPath(ctx, cx, cy, cardW, cardH, 28 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top thin blue accent line
+    ctx.fillStyle = highlightColor;
+    ctx.fillRect(cx + 64 * scale, cy + 46 * scale, 84 * scale, 5 * scale);
+
+    // Mixed Sans + Italic Serif Keyword with subtle RGB micro-split
+    const kw = (scene?.displayKeyword || 'KEY SHIFT').toUpperCase();
+    const rgbShift = elapsed < 0.45 ? 4 * scale : 1.5 * scale;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${Math.round(74 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+    ctx.fillText(kw, W / 2 - rgbShift, cy + cardH * 0.48);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.6)';
+    ctx.fillText(kw, W / 2 + rgbShift, cy + cardH * 0.48);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(kw, W / 2, cy + cardH * 0.48);
+
+    // Supporting note
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = `italic 600 ${Math.round(30 * scale)}px Georgia, serif`;
+    ctx.fillText(scene?.label || 'CORE INSIGHT', W / 2, cy + cardH * 0.76);
     ctx.restore();
-
-    // Bottom iOS scrubber strip
-    const barY = H - 230 * scale;
-    for (let i = 0; i < 9; i++) {
-      ctx.fillStyle = i === 4 ? accentColor : '#CBD5E1';
-      this.roundRectPath(ctx, 110 * scale + i * 96 * scale, barY, 76 * scale, 88 * scale, 10 * scale);
-      ctx.fill();
-    }
   }
 
-  drawAeMetaphorScene(ctx, W, H, progress, elapsed, scene, accentColor, highlightColor, scale) {
-    // @kreatize_ & @yoons.work inspired dark dotted-grid + 3D milestone path + RGB split text
+  drawKineticDataArc(ctx, W, H, progress, elapsed, scene, accentColor, highlightColor, scale) {
     ctx.fillStyle = '#05070B';
     ctx.fillRect(0, 0, W, H);
 
-    // Dotted grid
+    // Subtle precision dot matrix
     ctx.save();
-    ctx.fillStyle = 'rgba(59, 130, 246, 0.22)';
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
     const gap = 54 * scale;
     for (let x = gap / 2; x < W; x += gap) {
-      for (let y = gap / 2; y < H; y += gap) {
-        ctx.fillRect(x, y, 3 * scale, 3 * scale);
-      }
+      for (let y = gap / 2; y < H; y += gap) ctx.fillRect(x, y, 2.5 * scale, 2.5 * scale);
     }
     ctx.restore();
 
-    // Speed lines radiating from center
-    ctx.save();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-    ctx.lineWidth = 2 * scale;
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2;
-      const r1 = 220 * scale;
-      const r2 = (440 + ((progress * 200 + i * 37) % 300)) * scale;
-      ctx.beginPath();
-      ctx.moveTo(W / 2 + Math.cos(ang) * r1, H * 0.44 + Math.sin(ang) * r1);
-      ctx.lineTo(W / 2 + Math.cos(ang) * r2, H * 0.44 + Math.sin(ang) * r2);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Winding milestone path with glowing progress trail
+    // Sweeping 3D trajectory arc
     const startY = H * 0.62;
-    const endY = H * 0.26;
+    const endY = H * 0.25;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#1E293B';
-    ctx.lineWidth = 34 * scale;
+    ctx.lineWidth = 30 * scale;
     ctx.beginPath();
-    ctx.moveTo(W * 0.22, startY);
-    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.15, H * 0.36, W * 0.56, endY);
+    ctx.moveTo(W * 0.2, startY);
+    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.16, H * 0.36, W * 0.58, endY);
     ctx.stroke();
 
-    // Glowing active path
     ctx.strokeStyle = accentColor;
     ctx.shadowColor = highlightColor;
     ctx.shadowBlur = 24 * scale;
-    ctx.lineWidth = 14 * scale;
+    ctx.lineWidth = 12 * scale;
     ctx.setLineDash([1200 * scale]);
     ctx.lineDashOffset = (1 - Math.min(1, progress * 1.15)) * 1200 * scale;
     ctx.beginPath();
-    ctx.moveTo(W * 0.22, startY);
-    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.15, H * 0.36, W * 0.56, endY);
+    ctx.moveTo(W * 0.2, startY);
+    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.16, H * 0.36, W * 0.58, endY);
     ctx.stroke();
     ctx.restore();
 
-    // Milestone Node Badge + Target Keyword with subtle @yoons.work RGB micro-split
+    const nodeX = W * 0.58;
     const nodeY = endY;
-    const nodeX = W * 0.56;
     ctx.save();
     ctx.fillStyle = '#FFFFFF';
     ctx.shadowColor = highlightColor;
     ctx.shadowBlur = 28 * scale;
     ctx.beginPath();
-    ctx.arc(nodeX, nodeY, 54 * scale, 0, Math.PI * 2);
+    ctx.arc(nodeX, nodeY, 52 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#05070B';
-    ctx.font = `800 ${Math.round(34 * scale)}px "Space Grotesk", sans-serif`;
+    ctx.font = `800 ${Math.round(32 * scale)}px "Space Grotesk", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('01', nodeX, nodeY);
 
     const kw = (scene?.displayKeyword || 'NEXT LEVEL').toUpperCase();
-    const rgbShift = elapsed < 0.45 ? 4 * scale : 1.5 * scale;
-    ctx.font = `800 ${Math.round(72 * scale)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
-    ctx.fillText(kw, W / 2 - rgbShift, H * 0.50);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
-    ctx.fillText(kw, W / 2 + rgbShift, H * 0.50);
+    ctx.font = `800 ${Math.round(68 * scale)}px "Plus Jakarta Sans", sans-serif`;
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(kw, W / 2, H * 0.50);
+    ctx.fillText(kw, W / 2, H * 0.49);
     ctx.restore();
   }
 
   drawMaskedSpeakerBullets(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, zoom, progress, scene, accentColor, highlightColor, scale) {
-    // @kreatize_-inspired dark dotted-grid + circular masked speaker on left + 3 takeaway bullets on right
     ctx.fillStyle = '#06080F';
     ctx.fillRect(0, 0, W, H);
 
@@ -410,26 +368,10 @@ export class ReelCanvasRenderer {
     ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
     const gap = 48 * scale;
     for (let x = gap / 2; x < W; x += gap) {
-      for (let y = gap / 2; y < H; y += gap) {
-        ctx.fillRect(x, y, 2.5 * scale, 2.5 * scale);
-      }
+      for (let y = gap / 2; y < H; y += gap) ctx.fillRect(x, y, 2.5 * scale, 2.5 * scale);
     }
-
-    // 4-point glowing star sparkles
-    const stars = [
-      [W * 0.78, H * 0.22],
-      [W * 0.88, H * 0.56],
-      [W * 0.34, H * 0.19],
-    ];
-    stars.forEach(([sx, sy], i) => {
-      ctx.fillStyle = i % 2 === 0 ? highlightColor : '#FACC15';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 6 * scale, 0, Math.PI * 2);
-      ctx.fill();
-    });
     ctx.restore();
 
-    // Left Circular/Pill Masked Speaker Cutout
     const maskX = 48 * scale;
     const maskY = H * 0.27;
     const maskW = 360 * scale;
@@ -441,7 +383,7 @@ export class ReelCanvasRenderer {
     if (hasVideoFrame) {
       this.drawCenteredSpeakerCrop(ctx, videoEl, maskX, maskY, maskW, maskH, zoom, activePanX);
     } else {
-      this.drawDemoSingleSpeaker(ctx, maskW, maskH, zoom, activePanX, activeSide, progress * 10, accentColor, scale * 0.65, { category: '' });
+      this.drawDemoSingleSpeaker(ctx, maskW, maskH, zoom, activeSide, accentColor, scale * 0.65);
     }
     ctx.restore();
 
@@ -452,7 +394,6 @@ export class ReelCanvasRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Right 3 Animated Bullet Takeaways with triangle markers
     const bullets = scene?.bullets?.length ? scene.bullets : ['Focus on 1 lever', 'Remove fluff fast', 'Deliver the payoff'];
     bullets.slice(0, 3).forEach((text, i) => {
       const enter = Math.min(1, Math.max(0, (progress - i * 0.18) * 3.5));
@@ -462,20 +403,20 @@ export class ReelCanvasRenderer {
 
       ctx.save();
       ctx.globalAlpha = enter;
-      ctx.fillStyle = '#FACC15';
+      ctx.fillStyle = highlightColor;
       ctx.font = `700 ${Math.round(28 * scale)}px "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = 'left';
-      ctx.fillText('◀', bx, by);
+      ctx.fillText('▸', bx, by);
 
       ctx.fillStyle = '#F8FAFC';
       ctx.font = `700 ${Math.round(34 * scale)}px "Plus Jakarta Sans", sans-serif`;
       const lines = this.wrapText(ctx, text, W - bx - 64 * scale);
-      lines.forEach((ln, li) => ctx.fillText(ln, bx + 44 * scale, by + li * 42 * scale));
+      lines.forEach((ln, li) => ctx.fillText(ln, bx + 42 * scale, by + li * 42 * scale));
       ctx.restore();
     });
   }
 
-  drawCleanHookOpener(ctx, W, H, t, hookText, accentColor, scale) {
+  drawCleanHookOpener(ctx, W, t, hookText, highlightColor, scale) {
     const enter = Math.min(1, t / 0.22);
     const exit = t > 2.3 ? Math.max(0, 1 - (t - 2.3) / 0.45) : 1;
     const alpha = enter * exit;
@@ -491,18 +432,13 @@ export class ReelCanvasRenderer {
     ctx.shadowBlur = 18 * scale;
     lines.forEach((line, idx) => {
       const y = 175 * scale + idx * 54 * scale;
-      ctx.fillStyle = idx === 0 ? '#FFFFFF' : '#38BDF8';
+      ctx.fillStyle = idx === 0 ? '#FFFFFF' : highlightColor;
       ctx.fillText(line, W / 2, y);
     });
     ctx.restore();
   }
 
-  /**
-   * @yoons.work & @kreatize_ Editorial Word-by-Word Subtitles:
-   * - Clean geometric typography with subtle shadow (no bulky AI boxes)
-   * - Important words (`emphasisWords`) get contrasting color, serif italic, or hollow outline
-   */
-  drawEditorialSubtitles(ctx, W, captionY, words = [], emphasisWords = [], t, accentColor, highlightColor, fontSize, scale, darkModeOnLightBg = false) {
+  drawEditorialSubtitles(ctx, W, captionY, words = [], emphasisWords = [], t, highlightColor, fontSize, scale) {
     if (!words || words.length === 0) return;
 
     const CHUNK = 3;
@@ -523,17 +459,11 @@ export class ReelCanvasRenderer {
       const clean = item.word.toLowerCase().replace(/[^\w]/g, '');
       const isImportant = emphSet.has(clean);
       const isActive = t >= item.start && t <= item.end + 0.08;
-      const wFontSize = isImportant ? fontSize * 1.15 : fontSize;
+      const wFontSize = isImportant ? fontSize * 1.16 : fontSize;
       ctx.font = isImportant
         ? `italic 700 ${Math.round(wFontSize)}px Georgia, serif`
         : `700 ${Math.round(wFontSize)}px "Plus Jakarta Sans", sans-serif`;
-      return {
-        txt: item.word,
-        w: ctx.measureText(item.word).width,
-        wFontSize,
-        isImportant,
-        isActive,
-      };
+      return { txt: item.word, w: ctx.measureText(item.word).width, wFontSize, isImportant, isActive };
     });
 
     const totalW = boxes.reduce((a, b) => a + b.w, 0) + spaceW * Math.max(0, boxes.length - 1);
@@ -549,24 +479,17 @@ export class ReelCanvasRenderer {
         : `700 ${Math.round(box.wFontSize)}px "Plus Jakarta Sans", sans-serif`;
 
       ctx.save();
-      if (!darkModeOnLightBg) {
-        ctx.lineWidth = 7 * scale;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
-        ctx.lineJoin = 'round';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-        ctx.shadowBlur = 14 * scale;
-        ctx.strokeText(box.txt, cursorX, captionY);
-      }
+      ctx.lineWidth = 7 * scale;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.90)';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+      ctx.shadowBlur = 14 * scale;
+      ctx.strokeText(box.txt, cursorX, captionY);
 
-      if (box.isImportant && box.isActive) {
-        ctx.fillStyle = '#FBBF24';
-      } else if (box.isImportant) {
-        ctx.fillStyle = highlightColor;
-      } else if (box.isActive) {
-        ctx.fillStyle = darkModeOnLightBg ? accentColor : '#FFFFFF';
-      } else {
-        ctx.fillStyle = darkModeOnLightBg ? '#0F172A' : 'rgba(241, 245, 249, 0.88)';
-      }
+      if (box.isImportant && box.isActive) ctx.fillStyle = '#FBBF24';
+      else if (box.isImportant) ctx.fillStyle = highlightColor;
+      else if (box.isActive) ctx.fillStyle = '#FFFFFF';
+      else ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
 
       ctx.fillText(box.txt, cursorX, captionY);
       ctx.restore();
