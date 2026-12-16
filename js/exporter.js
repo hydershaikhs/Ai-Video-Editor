@@ -1,5 +1,5 @@
 /**
- * Zero-Watermark Reel Exporter, SRT Generator & Storyboard Production Sheet
+ * Zero-Watermark 9:16 Reel Exporter, SRT Generator & Editorial Storyboard Sheet
  */
 
 import { formatSrtTime, formatTimecode } from './audio-processor.js';
@@ -14,17 +14,11 @@ export function pickBestMimeType() {
     'video/webm',
   ];
   for (const type of candidates) {
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) {
-      return type;
-    }
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) return type;
   }
   return 'video/webm';
 }
 
-/**
- * Render a full 9:16 Reel with motion graphics, kinetic captions, and synced audio.
- * 100% Free, Zero Watermark.
- */
 export async function exportReelVideo({
   reel,
   mediaUrl = null,
@@ -65,7 +59,6 @@ export async function exportReelVideo({
       mediaEl.onseeked = resolve;
     });
 
-    // Capture audio track cleanly via WebAudio
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AudioCtx();
     const srcNode = audioCtx.createMediaElementSource(mediaEl);
@@ -81,7 +74,7 @@ export async function exportReelVideo({
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: resolution.width >= 1080 ? 8_000_000 : 4_500_000,
+    videoBitsPerSecond: resolution.width >= 1080 ? 8_500_000 : 4_800_000,
   });
 
   const chunks = [];
@@ -97,9 +90,7 @@ export async function exportReelVideo({
   });
 
   recorder.start(250);
-  if (mediaEl) {
-    await mediaEl.play();
-  }
+  if (mediaEl) await mediaEl.play();
 
   const startWall = performance.now();
   const duration = Math.max(2, reel.duration);
@@ -115,12 +106,12 @@ export async function exportReelVideo({
         clipTimeSec: clipTime,
         videoEl: mediaEl,
         isAudioOnly,
-        settings,
-        showSafeZones: false, // NEVER render guides or watermarks on export
+        settings: { ...settings, panX: reel.panX ?? settings.panX ?? 0 },
+        showSafeZones: false,
       });
 
       const pct = Math.min(99, Math.round((clipTime / duration) * 100));
-      onProgress(pct, `Rendering ${resolution.width}x${resolution.height} • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
+      onProgress(pct, `Rendering ${resolution.width}×${resolution.height} (No Watermark) • ${clipTime.toFixed(1)}s / ${duration.toFixed(1)}s`);
 
       if (clipTime >= duration || (mediaEl && mediaEl.ended)) {
         resolve();
@@ -143,7 +134,7 @@ export async function exportReelVideo({
     } catch {}
   }
 
-  onProgress(100, 'Finalizing zero-watermark video file...');
+  onProgress(100, 'Finalizing clean 9:16 video...');
   return donePromise;
 }
 
@@ -158,57 +149,53 @@ export function triggerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-/**
- * Generate clean .SRT subtitle file for Premiere Pro, After Effects, or CapCut.
- */
 export function buildReelSrt(reel) {
   const words = reel.words || [];
   if (!words.length) return '';
   const lines = [];
-  const CHUNK = 4;
+  const CHUNK = 3;
   let index = 1;
-
   for (let i = 0; i < words.length; i += CHUNK) {
     const group = words.slice(i, i + CHUNK);
     const start = group[0].start;
     const end = Math.max(start + 0.3, group[group.length - 1].end);
-    const text = group.map((w) => w.word).join(' ');
-    lines.push(`${index}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${text}\n`);
+    lines.push(`${index}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${group.map((w) => w.word).join(' ')}\n`);
     index++;
   }
   return lines.join('\n');
 }
 
-/**
- * Generate a complete Premiere / Motion Graphics Storyboard Production Sheet.
- */
 export function buildStoryboardSheet(reel) {
   const header = [
-    `AI VIDEO EDITOR — PRODUCTION STORYBOARD SHEET (NO WATERMARK)`,
+    `AI VIDEO EDITOR — EDITORIAL PODCAST STORYBOARD & SEO PACK`,
     `Title: ${reel.title}`,
+    `Category: ${reel.category} | Viral Score: ${reel.viralScore}/100`,
     `Source Timecode: ${formatTimecode(reel.startSec)} -> ${formatTimecode(reel.endSec)} (${reel.duration.toFixed(1)}s)`,
-    `Viral Score: ${reel.viralScore}/100 | Curiosity Score: ${reel.curiosityScore}/100`,
-    `Hook Type: ${reel.hookType}`,
-    `3-Second Hook Overlay: ${reel.hookOverlay}`,
-    `Why It Works: ${reel.curiosityReason}`,
+    `Problem Solved: ${reel.problemSolved}`,
+    `Why Selected: ${reel.whySelected}`,
     ``,
-    `=== SCENE-BY-SCENE MOTION GRAPHICS STORYBOARD ===`,
+    `=== INSTAGRAM / FACEBOOK / TIKTOK SEO ===`,
+    `SEO Reel Title: ${reel.seo?.reelTitle || reel.title}`,
+    `Caption:\n${reel.seo?.caption || ''}`,
+    `Hashtags: ${reel.seo?.hashtags || ''}`,
+    ``,
+    `=== RESTRAINED STORYBOARD (WHAT / HOW / WHY) ===`,
   ];
 
   const scenes = (reel.scenes || []).map(
     (s, i) =>
-      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s\n` +
-      `   Camera: ${s.cameraMotion} | Graphic: ${s.graphicType} ("${s.graphicText}")\n` +
-      `   Text Anim: ${s.textAnimation} | SFX: ${s.sfx}\n` +
-      `   Director Note: ${s.directorNote}`
+      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Cam: ${s.cameraMotion} | Graphic: ${s.showGraphic ? s.graphicText : 'OFF'} | SFX: ${s.sfx}\n` +
+      `   WHAT: ${s.what || s.directorNote || ''}\n` +
+      `   HOW:  ${s.how || ''}\n` +
+      `   WHY:  ${s.why || ''}`
   );
 
-  const script = `\n=== FULL REEL SCRIPT ===\n${(reel.words || []).map((w) => w.word).join(' ')}`;
+  const script = `\n=== SPOKEN SCRIPT ===\n${(reel.words || []).map((w) => w.word).join(' ')}`;
   return [...header, ...scenes, script].join('\n');
 }
 
 function sanitizeFilename(name) {
-  return (name || 'viral_reel')
+  return (name || 'podcast_reel')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '')
