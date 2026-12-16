@@ -27,11 +27,11 @@ export async function POST(request) {
           },
           body: JSON.stringify({
             model,
-            temperature: 0.45,
+            temperature: 0.35,
             response_format: { type: 'json_object' },
             messages: [
               { role: 'system', content: prompt },
-              { role: 'user', content: `TRANSCRIPT:\n${transcript}` },
+              { role: 'user', content: transcript },
             ],
           }),
         });
