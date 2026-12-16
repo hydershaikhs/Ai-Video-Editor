@@ -25,14 +25,23 @@ export class BRollManager {
         );
         if (res.ok) {
           const data = await res.json();
-          items = (data.videos || []).map((v) => ({
-            id: v.id,
-            image: v.image,
-            duration: v.duration || 8,
-            videoUrl:
-              (v.video_files || []).find((f) => f.height >= 720 && f.width < f.height)?.link ||
-              v.video_files?.[0]?.link,
-          }));
+          const qTokens = q.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
+          items = (data.videos || [])
+            .map((v) => {
+              const slug = String(v.url || '').toLowerCase();
+              const hits = qTokens.filter((tok) => slug.includes(tok)).length;
+              return {
+                id: v.id,
+                url: v.url || '',
+                image: v.image,
+                duration: v.duration || 8,
+                relevance: hits,
+                videoUrl:
+                  (v.video_files || []).find((f) => f.height >= 720 && f.width < f.height)?.link ||
+                  v.video_files?.[0]?.link,
+              };
+            })
+            .sort((a, b) => b.relevance - a.relevance);
         }
       } else if (useVercelApi) {
         const res = await fetch('/api/pexels', {
