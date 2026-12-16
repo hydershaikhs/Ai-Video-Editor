@@ -42,7 +42,10 @@ export async function POST(request) {
 
     if (!res.ok) {
       const err = await res.text();
-      return Response.json({ error: err }, { status: res.status });
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const retryAfter = res.headers.get('retry-after');
+      if (retryAfter) headers.set('retry-after', retryAfter);
+      return new Response(JSON.stringify({ error: err }), { status: res.status, headers });
     }
 
     const data = await res.json();
