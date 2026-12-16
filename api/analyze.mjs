@@ -6,7 +6,7 @@
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { provider = 'groq', apiKey, transcript, prompt } = body || {};
+    const { provider = 'groq', apiKey, transcript, prompt, modelHint = 0 } = body || {};
 
     if (!transcript) {
       return Response.json({ error: 'Missing transcript payload' }, { status: 400 });
@@ -19,7 +19,7 @@ export async function POST(request) {
       }
 
       const callGroq = async (model, useJsonFormat = true) => {
-        const body = {
+        const reqBody = {
           model,
           temperature: 0.35,
           messages: [
@@ -27,18 +27,20 @@ export async function POST(request) {
             { role: 'user', content: transcript },
           ],
         };
-        if (useJsonFormat) body.response_format = { type: 'json_object' };
+        if (useJsonFormat) reqBody.response_format = { type: 'json_object' };
         return fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${key}`,
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify(reqBody),
         });
       };
 
-      const models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+      const baseModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+      const offset = Math.abs(Number(modelHint) || 0) % baseModels.length;
+      const models = [...baseModels.slice(offset), ...baseModels.slice(0, offset)];
       let res = null;
       for (const m of models) {
         res = await callGroq(m, true);
@@ -46,7 +48,11 @@ export async function POST(request) {
         if (res.ok) break;
       }
       if (!res || !res.ok) {
-        return Response.json({ error: await res.text() }, { status: res.status });
+        const err = await res.text();
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        const retryAfter = res.headers.get('retry-after');
+        if (retryAfter) headers.set('retry-after', retryAfter);
+        return new Response(JSON.stringify({ error: err }), { status: res.status, headers });
       }
       const data = await res.json();
       const result = data?.choices?.[0]?.message?.content || '';
