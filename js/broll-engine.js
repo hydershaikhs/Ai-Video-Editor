@@ -1,12 +1,12 @@
 /**
- * B-Roll Media Manager (Pexels Portrait Video / Image + Procedural Cinema Fallback)
- * Fetches real Pexels B-roll when PEXELS_API_KEY is configured, and gracefully
- * caches loaded images/videos for smooth 60fps Canvas preview & zero-watermark export.
+ * CORS-Safe B-Roll Media Manager (Pexels Portrait Video / Photo)
+ * Converts remote Pexels CDN assets into local `blob:` URLs before drawing to `<canvas>`
+ * so `canvas.captureStream()` NEVER fails with a tainted-canvas SecurityError during export!
  */
 
 export class BRollManager {
   constructor() {
-    this.cache = new Map(); // query -> { status: 'loading'|'ready'|'fallback', img?, video?, url? }
+    this.cache = new Map();
   }
 
   async prefetchForReels(reels = [], { pexelsKey = '', useVercelApi = false } = {}) {
@@ -24,18 +24,18 @@ export class BRollManager {
     );
   }
 
-  async loadQuery(query, { pexelsKey = '', useVercelApi = false } = {}) {
+  async loadQuery(query, { pexelsKey = '', useVercelApi = false, forceRefresh = false } = {}) {
     if (!query) return null;
-    if (this.cache.has(query)) return this.cache.get(query);
+    if (!forceRefresh && this.cache.has(query)) return this.cache.get(query);
 
-    const entry = { status: 'loading', query, img: null, video: null };
+    const entry = { status: 'loading', query, img: null, video: null, objectUrl: null, sourceUrl: null };
     this.cache.set(query, entry);
 
     try {
       let items = [];
       if (pexelsKey) {
         const res = await fetch(
-          `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=2`,
+          `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=3`,
           { headers: { Authorization: pexelsKey } }
         );
         if (res.ok) {
@@ -61,41 +61,55 @@ export class BRollManager {
 
       const pick = items[0];
       if (pick?.videoUrl) {
-        const vid = document.createElement('video');
-        vid.crossOrigin = 'anonymous';
-        vid.muted = true;
-        vid.loop = true;
-        vid.playsInline = true;
-        vid.preload = 'auto';
-        vid.src = pick.videoUrl;
-        await new Promise((resolve) => {
-          vid.onloadeddata = resolve;
-          vid.onerror = resolve;
-          setTimeout(resolve, 3500);
-        });
-        if (vid.readyState >= 2) {
-          entry.video = vid;
-          entry.status = 'ready';
-          return entry;
+        entry.sourceUrl = pick.videoUrl;
+        const blobRes = await fetch(pick.videoUrl, { mode: 'cors' });
+        if (blobRes.ok) {
+          const blob = await blobRes.blob();
+          const objUrl = URL.createObjectURL(blob);
+          entry.objectUrl = objUrl;
+          const vid = document.createElement('video');
+          vid.muted = true;
+          vid.loop = true;
+          vid.playsInline = true;
+          vid.preload = 'auto';
+          vid.src = objUrl;
+          await new Promise((resolve) => {
+            vid.onloadeddata = resolve;
+            vid.onerror = resolve;
+            setTimeout(resolve, 4000);
+          });
+          if (vid.readyState >= 2) {
+            entry.video = vid;
+            entry.status = 'ready';
+            return entry;
+          }
         }
       }
 
       if (pick?.image) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.src = pick.image;
-        await new Promise((resolve) => {
-          img.onload = resolve;
-          img.onerror = resolve;
-          setTimeout(resolve, 3000);
-        });
-        if (img.complete && img.naturalWidth > 0) {
-          entry.img = img;
-          entry.status = 'ready';
-          return entry;
+        entry.sourceUrl = entry.sourceUrl || pick.image;
+        const imgRes = await fetch(pick.image, { mode: 'cors' });
+        if (imgRes.ok) {
+          const blob = await imgRes.blob();
+          const objUrl = URL.createObjectURL(blob);
+          entry.objectUrl = objUrl;
+          const img = new Image();
+          img.src = objUrl;
+          await new Promise((resolve) => {
+            img.onload = resolve;
+            img.onerror = resolve;
+            setTimeout(resolve, 3000);
+          });
+          if (img.complete && img.naturalWidth > 0) {
+            entry.img = img;
+            entry.status = 'ready';
+            return entry;
+          }
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('Pexels CORS/fetch fallback for query:', query, err);
+    }
 
     entry.status = 'fallback';
     return entry;
@@ -103,5 +117,16 @@ export class BRollManager {
 
   getAsset(query) {
     return this.cache.get(query) || null;
+  }
+
+  cleanup() {
+    for (const entry of this.cache.values()) {
+      if (entry.objectUrl) {
+        try {
+          URL.revokeObjectURL(entry.objectUrl);
+        } catch {}
+      }
+    }
+    this.cache.clear();
   }
 }
