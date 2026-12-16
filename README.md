@@ -1,24 +1,37 @@
-# AI VIDEO EDITOR — Podcast-to-Reels Studio
+# Hyder AI Studio — Personal Autonomous Computer Agent & Video Platform
 
-A **Hybrid Rendering + Cloud-First AI** podcast editing studio built for **Vercel** and **1–3 hour podcasts** in English, Hindi, Urdu, Roman Urdu, and Hinglish.
+A decoupled **Cloud Control Plane + Local Windows 11 Studio & Agent** built in `D:\Antigravity Folder\Hyder--Ai--Agent`.
 
-## Architecture Decisions & Trade-Offs
-- **Frontend & Cloud AI Orchestration (Vercel):** `index.html`, `js/*.js`, and Node.js serverless proxies (`api/transcribe.mjs`, `api/analyze.mjs`, `api/pexels.mjs`, `api/render-job.mjs`, `api/status.mjs`). Zero multi-GB video uploads hit Vercel (`4.5 MB` payload limit respected).
-- **Large Podcast Audio Extraction (`js/audio-processor.js`):** Extracts compact `16kHz` WAV (`<=220MB`) or `48kbps` MP3 chunks via FFmpeg.wasm `WORKERFS` mount (`>220MB`, zero multi-GB RAM copy) and transcribes via Groq Whisper (`whisper-large-v3-turbo`) in parallel.
-- **2-Pass AI Creative Director (`js/ai-engine.js` + `js/editing-knowledge-base.js`):**
-  - Pass 1 analyzes the complete episode and selects 5 distinct 20–32s complete mini-stories.
-  - Pass 2 applies the A–K Editing Knowledge Base, 8 Editing Personalities, and explicit user feedback preferences to direct speaker turns, B-roll queries, restrained motion beats, SFX cues, and word-level highlighted subtitles.
-- **Hybrid Rendering:**
-  - External Docker/FFmpeg Render Worker (`worker/server.mjs`) for server-side `1080×1920` H.264/AAC MP4 rendering.
-  - Browser fallback (`js/exporter.js`) with 3-bus WebAudio mixing (Speech + Music + SFX), FFmpeg.wasm WebM→MP4 transcode, and pure-JS `.zip` packaging (`js/zip-builder.js`).
+## Architecture (Phase 1 Foundation)
 
-## Free-Tier Limitations (Honest Disclosure)
-- **Groq Free Tier:** Rate-limited per minute/day; a 3-hour podcast (~98 chunks) may require staggered chunking or a paid tier for instant concurrent runs.
-- **Speaker Diarization:** Groq Whisper provides word-level timestamps without native acoustic speaker IDs; speaker attribution combines visual face/motion tracking (`js/speaker-tracker.js`) with Pass-2 conversational turn analysis and manual per-beat override.
-- **Browser MP4 Transcode:** Without an external `RENDER_WORKER_URL`, `ffmpeg.wasm` runs on user CPU and can take 1–2× real-time per reel.
+- **`apps/web`** — Next.js 15 + React 19 + TypeScript + Tailwind CSS v4 dark studio dashboard (hosted on Vercel).
+- **`apps/desktop`** — Tauri 2 Windows desktop shell with a Rust worker supervisor (`worker_supervisor.rs`).
+- **`services/worker`** — Python 3.12 FastAPI local worker bound strictly to `127.0.0.1:8742` with SQLite WAL persistence on `D:\Antigravity Folder\Hyder--Ai--Agent\data`, one-time pairing codes, expiring HMAC session tokens, strict `Origin` validation, real file/voice ingestion, and append-only audit logs.
+- **`packages/shared`** — Shared Zod & TypeScript contracts.
+- **`legacy-prototype/`** — Preserved v0 prototype from earlier commits.
 
-## Required Vercel Environment Variables
-- `GROQ_API_KEY` (required for speech transcription & `openai/gpt-oss-120b` analysis)
-- `PEXELS_API_KEY` (optional, for portrait HD stock B-roll)
-- `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` (optional alternative LLMs)
-- `RENDER_WORKER_URL` & `RENDER_WORKER_SECRET` (optional external FFmpeg render worker)
+## Local Setup on Windows 11 (`D:` Drive)
+
+1. Load portable `D:` toolchain environment in PowerShell:
+   ```powershell
+   Get-Content "D:\Antigravity Folder\.tools\env.ps1" -Raw | Invoke-Expression
+   ```
+2. Install JS dependencies:
+   ```powershell
+   pnpm install
+   ```
+3. Run FastAPI local worker:
+   ```powershell
+   cd services\worker
+   .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8742
+   ```
+4. Run Next.js web dashboard:
+   ```powershell
+   pnpm dev:web
+   ```
+5. Run Tauri desktop shell:
+   ```powershell
+   pnpm --filter @hyder/desktop dev
+   ```
+
+See [`.env.example`](.env.example) for server-side environment variables. Never commit `.env` files or API keys.

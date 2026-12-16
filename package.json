@@ -1,9 +1,17 @@
 {
-  "name": "ai-video-editor",
-  "version": "1.0.0",
+  "name": "hyder-ai-agent-monorepo",
+  "version": "0.1.0",
   "private": true,
-  "type": "module",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": "24.x"
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @hyder/web dev",
+    "build:web": "pnpm --filter @hyder/web build",
+    "lint": "pnpm --filter @hyder/shared lint && pnpm --filter @hyder/web lint",
+    "typecheck": "pnpm --filter @hyder/shared typecheck && pnpm --filter @hyder/web typecheck",
+    "test:web": "pnpm --filter @hyder/shared test && pnpm --filter @hyder/web test"
   }
 }

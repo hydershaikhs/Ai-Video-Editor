@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for Hyder AI Studio main window","remote":{"urls":["http://localhost:3000/*","http://127.0.0.1:3000/*","https://aivideoeditor-kappa.vercel.app/*","https://*.vercel.app/*"]},"local":true,"windows":["main"],"permissions":["core:default"]}}

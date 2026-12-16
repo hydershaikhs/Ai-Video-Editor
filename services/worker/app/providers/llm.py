@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+import httpx
+
+from ..config import Settings
+from ..errors import ProviderNotConfiguredError, WorkerError
+
+
+SYSTEM_PROMPT = (
+    "You are Hyder AI Agent, a personal autonomous Windows 11 assistant and professional "
+    "video production coordinator. Be accurate, concise, and transparent. Never claim to "
+    "have executed desktop actions or video renders that were not actually run by a verified tool."
+)
+
+
+@dataclass
+class ChatResult:
+    content: str
+    provider: str
+    model: str
+
+
+async def is_ollama_running(base_url: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            res = await client.get(f"{base_url.rstrip('/')}/api/tags")
+            return res.status_code == 200
+    except Exception:
+        return False
+
+
+class ProviderRouter:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    async def generate_chat(
+        self,
+        messages: list[dict[str, str]],
+        preferred_provider: str = "auto",
+    ) -> ChatResult:
+        order = self._resolve_order(preferred_provider)
+        last_error: WorkerError | None = None
+
+        for provider_name in order:
+            if provider_name == "ollama":
+                if await is_ollama_running(self.settings.ollama_base_url):
+                    return await self._call_ollama(messages)
+                continue
+            if provider_name == "gemini" and self.settings.gemini_api_key:
+                try:
+                    return await self._call_gemini(messages)
+                except WorkerError as err:
+                    last_error = err
+                    continue
+            if provider_name == "groq" and self.settings.groq_api_key:
+                try:
+                    return await self._call_groq(messages)
+                except WorkerError as err:
+                    last_error = err
+                    continue
+
+        if last_error:
+            raise last_error
+
+        raise ProviderNotConfiguredError(
+            "No AI provider is configured or reachable locally. Start Ollama (http://127.0.0.1:11434) "
+            "or configure GEMINI_API_KEY / GROQ_API_KEY on the server or local worker."
+        )
+
+    @staticmethod
+    def _resolve_order(preferred: str) -> list[str]:
+        if preferred in ("ollama", "gemini", "groq"):
+            others = [p for p in ("ollama", "gemini", "groq") if p != preferred]
+            return [preferred, *others]
+        return ["ollama", "gemini", "groq"]
+
+    async def _call_ollama(self, messages: list[dict[str, str]]) -> ChatResult:
+        url = f"{self.settings.ollama_base_url.rstrip('/')}/api/chat"
+        payload = {
+            "model": self.settings.ollama_model,
+            "stream": False,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                res = await client.post(url, json=payload)
+        except Exception as exc:
+            raise WorkerError("OLLAMA_UNREACHABLE", f"Ollama request failed: {exc}", status_code=502) from exc
+
+        if res.status_code != 200:
+            raise WorkerError(
+                "OLLAMA_ERROR",
+                f"Ollama returned HTTP {res.status_code}: {res.text[:300]}",
+                status_code=502,
+            )
+        data = res.json()
+        text = str(data.get("message", {}).get("content", "")).strip()
+        if not text:
+            raise WorkerError("OLLAMA_EMPTY_RESPONSE", "Ollama returned an empty response.", status_code=502)
+        return ChatResult(content=text, provider="ollama", model=self.settings.ollama_model)
+
+    async def _call_gemini(self, messages: list[dict[str, str]]) -> ChatResult:
+        model = "gemini-2.5-flash"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        contents = [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}],
+            }
+            for m in messages
+        ]
+        payload = {
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.4},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                res = await client.post(
+                    url,
+                    params={"key": self.settings.gemini_api_key},
+                    json=payload,
+                )
+        except Exception as exc:
+            raise WorkerError("GEMINI_UNREACHABLE", f"Gemini request failed: {exc}", status_code=502) from exc
+
+        if res.status_code != 200:
+            raise WorkerError(
+                "GEMINI_ERROR",
+                f"Gemini API returned HTTP {res.status_code}: {res.text[:300]}",
+                status_code=502,
+            )
+        data = res.json()
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        text = "".join(str(p.get("text", "")) for p in parts).strip()
+        if not text:
+            raise WorkerError("GEMINI_EMPTY_RESPONSE", "Gemini returned an empty response.", status_code=502)
+        return ChatResult(content=text, provider="gemini", model=model)
+
+    async def _call_groq(self, messages: list[dict[str, str]]) -> ChatResult:
+        model = "llama-3.3-70b-versatile"
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        payload = {
+            "model": model,
+            "temperature": 0.4,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                res = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {self.settings.groq_api_key}"},
+                    json=payload,
+                )
+        except Exception as exc:
+            raise WorkerError("GROQ_UNREACHABLE", f"Groq request failed: {exc}", status_code=502) from exc
+
+        if res.status_code != 200:
+            raise WorkerError(
+                "GROQ_ERROR",
+                f"Groq API returned HTTP {res.status_code}: {res.text[:300]}",
+                status_code=502,
+            )
+        data = res.json()
+        text = str(data.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+        if not text:
+            raise WorkerError("GROQ_EMPTY_RESPONSE", "Groq returned an empty response.", status_code=502)
+        return ChatResult(content=text, provider="groq", model=model)

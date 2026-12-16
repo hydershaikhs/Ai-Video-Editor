@@ -3,6 +3,24 @@ node_modules/
 .next/
 dist/
 out/
+.turbo/
+
+# Python & Rust build artifacts
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+target/
+*.pdb
+
+# Local runtime data & SQLite databases (keep off git)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
 
 # Vercel & local env
 .vercel/
