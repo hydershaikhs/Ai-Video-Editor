@@ -47,8 +47,10 @@ export class VideoEditorController {
       'edOrigVol', 'edMusicVol', 'edSfxVol', 'edMuteOrigBtn', 'edMuteMusicBtn', 'edMuteSfxBtn', 'edMusicMoodSelect',
       'edRunQcBtn', 'edQcList', 'edFeedbackInput', 'edApplyFeedbackBtn',
       'edPreviewQuality', 'edSafeZoneBtn', 'edResetClipBtn', 'edCanvas', 'edVideoEl', 'edPlayBtn', 'edScrubber', 'edTimeLabel',
-      'edHookInput', 'edPersonalitySelect', 'edAutoFacesBtn', 'edHostPanInput', 'edGuestPanInput', 'edHostPanLbl', 'edGuestPanLbl',
-      'edFontSelect', 'edHighlightColor', 'edFontSizeInput', 'edFontSizeLbl',
+      'edHookInput', 'edPersonalitySelect', 'edAutoFacesBtn', 'edSwapFacesBtn', 'edSpeakerConfNote',
+      'edHostPanInput', 'edGuestPanInput', 'edHostPanLbl', 'edGuestPanLbl',
+      'edFontSelect', 'edHighlightColor', 'edSubMainColor', 'edSubStyleSelect', 'edSubPosSelect', 'edSubAnimSelect', 'edSubBgSelect',
+      'edFontSizeInput', 'edFontSizeLbl',
       'edBrightInput', 'edContrastInput', 'edSatInput',
       'edExportMp4Btn', 'edExportSrtBtn', 'edExportSheetBtn',
       'edUndoBtn', 'edRedoBtn', 'edTrimInMinus', 'edTrimInPlus', 'edTrimOutMinus', 'edTrimOutPlus', 'edTrimLbl', 'edTimelineZoom',
@@ -91,7 +93,8 @@ export class VideoEditorController {
 
     const reel = this.getActiveReel();
     if (reel) {
-      this.tracker.reset(reel.hostLeftPan ?? -56);
+      this.tracker.reset(reel.speakerProfile || null);
+      this.tracker.setPanOverrides(reel.hostLeftPan ?? -56, reel.guestRightPan ?? 56, reel.speakerProfile);
       if (this.state.mediaUrl) this.el.edVideoEl.currentTime = reel.startSec;
       this.syncInspector(reel);
       this.renderFrame();
@@ -200,29 +203,57 @@ export class VideoEditorController {
     this.el.edAutoFacesBtn.addEventListener('click', async () => {
       const reel = this.getActiveReel();
       if (!reel || !this.state.mediaUrl || this.state.isAudioOnly) {
-        this.onStatus(0, 'Video file must be loaded in this session to detect faces.');
+        this.onStatus(0, 'Video file must be loaded in this session for audiovisual face detection.');
         return;
       }
-      const res = await this.tracker.calibrateFacesFromVideo(this.el.edVideoEl);
-      if (!res) {
-        this.onStatus(100, 'FaceDetector unavailable or no faces detected — adjust Host/Guest sliders manually.');
-        return;
-      }
+      this.onStatus(25, 'Running audiovisual Speaker-to-Face calibration on this clip...');
+      const profile = await this.tracker.calibrateAudiovisualSpeakers(
+        this.state.mediaUrl,
+        this.state.activeProject?.segments || [],
+        reel.startSec,
+        reel.endSec,
+        (p, m) => this.onStatus(p, m)
+      );
       this.pushUndo();
-      reel.hostLeftPan = res.hostLeftPan;
-      reel.guestRightPan = res.guestRightPan;
+      reel.speakerProfile = profile;
+      reel.hostLeftPan = Math.round((profile.speakerA.fx - 0.5) * 220);
+      reel.guestRightPan = Math.round((profile.speakerB.fx - 0.5) * 220);
       this.syncInspector(reel);
       this.renderFrame();
       this.onProjectMutated();
-      this.onStatus(100, `Auto-centered ${res.count} face(s): Host ${res.hostLeftPan}%, Guest +${res.guestRightPan}%.`);
+      this.onStatus(100, profile.note);
     });
+
+    if (this.el.edSwapFacesBtn) {
+      this.el.edSwapFacesBtn.addEventListener('click', () => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        this.pushUndo();
+        const oldHost = reel.hostLeftPan ?? -56;
+        reel.hostLeftPan = reel.guestRightPan ?? 56;
+        reel.guestRightPan = oldHost;
+        if (reel.speakerProfile) {
+          const tmp = reel.speakerProfile.speakerA;
+          reel.speakerProfile.speakerA = reel.speakerProfile.speakerB;
+          reel.speakerProfile.speakerB = tmp;
+          reel.speakerProfile.swappedSides = !reel.speakerProfile.swappedSides;
+          reel.speakerProfile.uncertain = false;
+          reel.speakerProfile.note = 'Speaker A / B face anchors swapped manually.';
+        }
+        this.tracker.reset(reel.speakerProfile || null);
+        this.syncInspector(reel);
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
 
     this.el.edHostPanInput.addEventListener('input', (e) => {
       const reel = this.getActiveReel();
       if (!reel) return;
       reel.hostLeftPan = Number(e.target.value);
+      if (reel.speakerProfile?.speakerA) reel.speakerProfile.speakerA.fx = Math.max(0.05, Math.min(0.95, 0.5 + reel.hostLeftPan / 220));
       this.el.edHostPanLbl.textContent = `${reel.hostLeftPan}%`;
-      this.tracker.reset(reel.hostLeftPan);
+      this.tracker.setPanOverrides(reel.hostLeftPan, reel.guestRightPan ?? 56, reel.speakerProfile);
       this.renderFrame();
       this.onProjectMutated();
     });
@@ -231,7 +262,9 @@ export class VideoEditorController {
       const reel = this.getActiveReel();
       if (!reel) return;
       reel.guestRightPan = Number(e.target.value);
+      if (reel.speakerProfile?.speakerB) reel.speakerProfile.speakerB.fx = Math.max(0.05, Math.min(0.95, 0.5 + reel.guestRightPan / 220));
       this.el.edGuestPanLbl.textContent = `+${reel.guestRightPan}%`;
+      this.tracker.setPanOverrides(reel.hostLeftPan ?? -56, reel.guestRightPan, reel.speakerProfile);
       this.renderFrame();
       this.onProjectMutated();
     });
@@ -269,10 +302,60 @@ export class VideoEditorController {
       this.onProjectMutated();
     });
 
+    if (this.el.edSubMainColor) {
+      this.el.edSubMainColor.addEventListener('input', (e) => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        reel.subtitleMainColor = e.target.value;
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
+    if (this.el.edSubStyleSelect) {
+      this.el.edSubStyleSelect.addEventListener('change', (e) => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        reel.subtitleStyle = e.target.value;
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
+    if (this.el.edSubPosSelect) {
+      this.el.edSubPosSelect.addEventListener('change', (e) => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        reel.subtitlePosition = e.target.value;
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
+    if (this.el.edSubAnimSelect) {
+      this.el.edSubAnimSelect.addEventListener('change', (e) => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        reel.subtitleAnim = e.target.value;
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
+    if (this.el.edSubBgSelect) {
+      this.el.edSubBgSelect.addEventListener('change', (e) => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        reel.subtitleBg = e.target.value;
+        this.renderFrame();
+        this.onProjectMutated();
+      });
+    }
+
     this.el.edFontSizeInput.addEventListener('input', (e) => {
-      this.state.config.fontSize = Number(e.target.value);
-      this.el.edFontSizeLbl.textContent = `${e.target.value}px`;
+      const reel = this.getActiveReel();
+      const val = Number(e.target.value);
+      this.state.config.fontSize = val;
+      if (reel) reel.fontSize = val;
+      this.el.edFontSizeLbl.textContent = `${val}px`;
       this.renderFrame();
+      this.onProjectMutated();
     });
 
     const updateColor = () => {
@@ -299,7 +382,7 @@ export class VideoEditorController {
       if (text) reel.words = alignEditedWords(text, reel.words, reel.duration);
       reel.emphasisWords = this.el.edEmphasisInput.value
         .split(',')
-        .map((s) => s.trim().toLowerCase().replace(/[^\w]/g, ''))
+        .map((s) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
         .filter(Boolean);
       this.renderTracks(reel);
       this.renderFrame();
@@ -339,19 +422,43 @@ export class VideoEditorController {
       this.onProjectMutated();
     });
 
-    // B-Roll search
+    // B-Roll search with visual thumbnail candidates + Replace / Remove
     this.el.edBrollSearchBtn.addEventListener('click', async () => {
       const q = this.el.edBrollSearchInput.value.trim();
       if (!q) return;
       this.el.edBrollResults.textContent = `Searching Pexels for "${q}"...`;
-      const asset = await this.brollManager.loadQuery(q, {
+      const items = await this.brollManager.searchCandidates(q, {
         pexelsKey: this.state.config.pexelsKey,
         useVercelApi: this.state.config.useVercelApi && this.state.serverCapabilities.hasPexels,
         forceRefresh: true,
       });
-      if (asset?.status === 'ready') {
-        this.el.edBrollResults.innerHTML = `<div class="p-2 rounded bg-zinc-900 border border-blue-500/30 flex items-center justify-between"><span>Ready: "${this.esc(q)}"</span><button id="applyBrollToBeatBtn" class="px-2 py-1 rounded bg-blue-600 text-white text-[11px]">Apply to Current Time</button></div>`;
-        document.getElementById('applyBrollToBeatBtn')?.addEventListener('click', () => {
+      if (!items.length) {
+        this.el.edBrollResults.textContent = 'No matching Pexels clips found (speaker video stays clean — add PEXELS_API_KEY in Settings/Vercel Env if needed).';
+        return;
+      }
+      this.el.edBrollResults.innerHTML = items
+        .map(
+          (it, idx) => `
+          <div class="p-2 rounded bg-zinc-900 border border-zinc-800 flex items-center gap-2">
+            <img src="${this.esc(it.image)}" alt="B-Roll" class="w-10 h-14 object-cover rounded shrink-0 bg-zinc-950" />
+            <div class="flex-1 min-w-0">
+              <div class="text-[11px] text-white truncate">#${idx + 1}: "${this.esc(q)}"</div>
+              <div class="text-[10px] text-zinc-400">${it.duration || 8}s portrait</div>
+            </div>
+            <button data-bidx="${idx}" class="pick-broll px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold">Apply</button>
+          </div>`
+        )
+        .join('') + `<button id="clearCurrentBrollBtn" class="w-full py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-rose-300 text-[11px]">Remove B-Roll at Current Time</button>`;
+
+      this.el.edBrollResults.querySelectorAll('.pick-broll').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const pickIdx = Number(btn.getAttribute('data-bidx')) || 0;
+          btn.textContent = 'Loading...';
+          await this.brollManager.loadQuery(q, {
+            pexelsKey: this.state.config.pexelsKey,
+            useVercelApi: this.state.config.useVercelApi && this.state.serverCapabilities.hasPexels,
+            pickIndex: pickIdx,
+          });
           const reel = this.getActiveReel();
           if (!reel) return;
           const scene = reel.scenes.find((s) => this.clipTime >= s.startOffset && this.clipTime <= s.endOffset) || reel.scenes[0];
@@ -359,14 +466,28 @@ export class VideoEditorController {
             this.pushUndo();
             scene.visualMode = 'broll-cutaway';
             scene.brollQuery = q;
+            scene.brollPickIdx = pickIdx;
             this.syncInspector(reel);
             this.renderFrame();
             this.onProjectMutated();
           }
+          btn.textContent = 'Applied ✓';
         });
-      } else {
-        this.el.edBrollResults.textContent = 'No Pexels video returned (add PEXELS_API_KEY in Settings or Vercel Env for stock clips; procedural fallback remains active).';
-      }
+      });
+
+      document.getElementById('clearCurrentBrollBtn')?.addEventListener('click', () => {
+        const reel = this.getActiveReel();
+        if (!reel) return;
+        const scene = reel.scenes.find((s) => this.clipTime >= s.startOffset && this.clipTime <= s.endOffset) || reel.scenes[0];
+        if (scene) {
+          this.pushUndo();
+          scene.visualMode = 'speaker-only';
+          scene.brollQuery = '';
+          this.syncInspector(reel);
+          this.renderFrame();
+          this.onProjectMutated();
+        }
+      });
     });
 
     // Add beat & Trim
@@ -455,12 +576,22 @@ export class VideoEditorController {
     this.el.edPersonalitySelect.value = reel.personality || 'modern-podcast';
     this.el.edFontSelect.value = reel.fontFamily || 'Plus Jakarta Sans';
     this.el.edHighlightColor.value = reel.highlightColor || '#38BDF8';
-    this.el.edFontSizeInput.value = this.state.config.fontSize;
-    this.el.edFontSizeLbl.textContent = `${this.state.config.fontSize}px`;
+    if (this.el.edSubMainColor) this.el.edSubMainColor.value = reel.subtitleMainColor || '#F8FAFC';
+    if (this.el.edSubStyleSelect) this.el.edSubStyleSelect.value = reel.subtitleStyle || 'editorial-pop';
+    if (this.el.edSubPosSelect) this.el.edSubPosSelect.value = reel.subtitlePosition || 'lower-safe';
+    if (this.el.edSubAnimSelect) this.el.edSubAnimSelect.value = reel.subtitleAnim || 'pop';
+    if (this.el.edSubBgSelect) this.el.edSubBgSelect.value = reel.subtitleBg || 'shadow';
+    const fSize = reel.fontSize || this.state.config.fontSize || 58;
+    this.el.edFontSizeInput.value = fSize;
+    this.el.edFontSizeLbl.textContent = `${fSize}px`;
     this.el.edHostPanInput.value = reel.hostLeftPan ?? -56;
     this.el.edGuestPanInput.value = reel.guestRightPan ?? 56;
     this.el.edHostPanLbl.textContent = `${reel.hostLeftPan ?? -56}%`;
     this.el.edGuestPanLbl.textContent = `+${reel.guestRightPan ?? 56}%`;
+    if (this.el.edSpeakerConfNote) {
+      this.el.edSpeakerConfNote.textContent = reel.speakerProfile?.note || 'Auto-detect faces or adjust sliders manually.';
+      this.el.edSpeakerConfNote.className = `text-[10px] ${reel.speakerProfile?.uncertain ? 'text-amber-300' : 'text-zinc-400'}`;
+    }
     this.el.edBrightInput.value = reel.colorGrade?.brightness ?? 100;
     this.el.edContrastInput.value = reel.colorGrade?.contrast ?? 100;
     this.el.edSatInput.value = reel.colorGrade?.saturation ?? 100;
@@ -490,8 +621,9 @@ export class VideoEditorController {
           <select class="vis bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-[11px] text-white">${modeOpts}</select>
           <select class="spk bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-[11px] text-white">
             <option value="auto" ${s.speakerFocus === 'auto' ? 'selected' : ''}>Auto Speaker</option>
-            <option value="host-left" ${s.speakerFocus === 'host-left' ? 'selected' : ''}>Host (Left)</option>
-            <option value="guest-right" ${s.speakerFocus === 'guest-right' ? 'selected' : ''}>Guest (Right)</option>
+            <option value="host-left" ${s.speakerFocus === 'host-left' || s.speakerFocus === 'speaker-a' ? 'selected' : ''}>Speaker A</option>
+            <option value="guest-right" ${s.speakerFocus === 'guest-right' || s.speakerFocus === 'speaker-b' ? 'selected' : ''}>Speaker B</option>
+            <option value="wide-safe" ${s.speakerFocus === 'wide-safe' || s.speakerFocus === 'center' ? 'selected' : ''}>Wide Safe</option>
           </select>
         </div>
         <div class="grid grid-cols-2 gap-1.5">
@@ -599,6 +731,7 @@ export class VideoEditorController {
     if (!this.audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AC();
+      this.masterBus = this.sfxEngine.createMasterBus(this.audioCtx, this.audioCtx.destination);
     }
     if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
 
@@ -607,11 +740,11 @@ export class VideoEditorController {
       this.speechGainNode = this.audioCtx.createGain();
       this.speechGainNode.gain.value = this.state.config.originalMuted ? 0 : this.state.config.originalVolume;
       this.mediaSourceNode.connect(this.speechGainNode);
-      this.speechGainNode.connect(this.audioCtx.destination);
+      this.speechGainNode.connect(this.masterBus || this.audioCtx.destination);
     }
 
     if (!this.bgmHandle && !this.state.config.musicMuted && this.state.config.musicVolume > 0.005 && reel.musicMood !== 'none') {
-      this.bgmHandle = this.sfxEngine.startBackgroundMusic(this.audioCtx, this.audioCtx.destination, this.state.config.musicVolume, reel.musicMood || 'editorial');
+      this.bgmHandle = this.sfxEngine.startBackgroundMusic(this.audioCtx, this.masterBus || this.audioCtx.destination, this.state.config.musicVolume, reel.musicMood || 'editorial');
     }
 
     this.isPlaying = true;
@@ -640,7 +773,7 @@ export class VideoEditorController {
 
       if (!this.state.config.sfxMuted && this.state.config.sfxVolume > 0.01) {
         if (reel.sfxCues?.length) {
-          this.sfxEngine.triggerSfxCues(this.audioCtx, this.audioCtx.destination, reel.id, reel.sfxCues, this.clipTime, this.state.config.sfxVolume);
+          this.sfxEngine.triggerSfxCues(this.audioCtx, this.masterBus || this.audioCtx.destination, reel.id, reel.sfxCues, this.clipTime, this.state.config.sfxVolume);
         }
       }
       this.renderFrame();
@@ -667,17 +800,21 @@ export class VideoEditorController {
     this.el.edTimeLabel.textContent = `${this.clipTime.toFixed(1)}s / ${reel.duration.toFixed(1)}s`;
 
     const activeScene = (reel.scenes || []).find((s) => this.clipTime >= s.startOffset && this.clipTime <= s.endOffset);
-    const activePanX = this.tracker.update({
+    const cameraState = this.tracker.update({
       videoEl: this.state.mediaUrl ? this.el.edVideoEl : null,
       speakerFocus: activeScene?.speakerFocus || 'auto',
+      segments: this.state.activeProject?.segments || [],
+      absTimeSec: reel.startSec + this.clipTime,
+      clipTimeSec: this.clipTime,
       hostLeftPan: reel.hostLeftPan ?? -56,
       guestRightPan: reel.guestRightPan ?? 56,
-      clipTimeSec: this.clipTime,
-      transition: activeScene?.transition || 'whip-pan',
+      calibration: reel.speakerProfile,
+      cropTightness: activeScene?.cropTightness || 'medium',
+      transition: activeScene?.transition || 'smooth-pan',
     });
 
     const brollAsset = activeScene?.visualMode === 'broll-cutaway' && activeScene?.brollQuery
-      ? this.brollManager.getAsset(activeScene.brollQuery)
+      ? this.brollManager.getAsset(activeScene.brollQuery, activeScene.brollPickIdx || 0)
       : null;
 
     this.renderer.renderFrame({
@@ -690,13 +827,18 @@ export class VideoEditorController {
         ...this.state.config,
         accentColor: reel.accentColor || this.state.config.accentColor,
         highlightColor: reel.highlightColor || this.state.config.highlightColor,
+        subtitleMainColor: reel.subtitleMainColor || '#F8FAFC',
+        subtitleStyle: reel.subtitleStyle || 'editorial-pop',
+        subtitlePosition: reel.subtitlePosition || 'lower-safe',
+        subtitleAnim: reel.subtitleAnim || 'pop',
+        subtitleBg: reel.subtitleBg || 'shadow',
         fontFamily: reel.fontFamily || 'Plus Jakarta Sans',
+        fontSize: reel.fontSize || this.state.config.fontSize || 58,
         brightness: reel.colorGrade?.brightness ?? 100,
         contrast: reel.colorGrade?.contrast ?? 100,
         saturation: reel.colorGrade?.saturation ?? 100,
       },
-      activePanX,
-      activeSide: this.tracker.activeSide,
+      cameraState,
       showSafeZones: this.showSafeZones,
     });
   }
@@ -711,6 +853,7 @@ export class VideoEditorController {
     try {
       const res = await exportReelVideo({
         reel,
+        segments: this.state.activeProject?.segments || [],
         mediaUrl: this.state.mediaUrl,
         isAudioOnly: this.state.isAudioOnly,
         brollManager: this.brollManager,
