@@ -1,12 +1,56 @@
 /**
- * CORS-Safe B-Roll Media Manager (Pexels Portrait Video / Photo)
- * Converts remote Pexels CDN assets into local `blob:` URLs before drawing to `<canvas>`
- * so `canvas.captureStream()` NEVER fails with a tainted-canvas SecurityError during export!
+ * CORS-Safe Multi-Option B-Roll Media Manager (Pexels Portrait Video / Photo)
+ * - Fetches up to 6 candidates per query so users can preview, pick, replace, or remove B-roll.
+ * - Converts selected Pexels media into local `blob:` URLs so `<canvas>` export is never tainted.
+ * - Never injects fake placeholder bars if no relevant B-roll exists (returns `none` so speaker stays clean).
  */
 
 export class BRollManager {
   constructor() {
     this.cache = new Map();
+    this.searchCache = new Map();
+  }
+
+  async searchCandidates(query, { pexelsKey = '', useVercelApi = false, forceRefresh = false } = {}) {
+    const q = (query || '').trim();
+    if (!q) return [];
+    if (!forceRefresh && this.searchCache.has(q)) return this.searchCache.get(q);
+
+    let items = [];
+    try {
+      if (pexelsKey) {
+        const res = await fetch(
+          `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=portrait&per_page=6`,
+          { headers: { Authorization: pexelsKey } }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          items = (data.videos || []).map((v) => ({
+            id: v.id,
+            image: v.image,
+            duration: v.duration || 8,
+            videoUrl:
+              (v.video_files || []).find((f) => f.height >= 720 && f.width < f.height)?.link ||
+              v.video_files?.[0]?.link,
+          }));
+        }
+      } else if (useVercelApi) {
+        const res = await fetch('/api/pexels', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          items = data.items || [];
+        }
+      }
+    } catch (err) {
+      console.warn('Pexels search failed:', q, err);
+    }
+
+    this.searchCache.set(q, items);
+    return items;
   }
 
   async prefetchForReels(reels = [], { pexelsKey = '', useVercelApi = false } = {}) {
@@ -18,48 +62,26 @@ export class BRollManager {
         }
       }
     }
-
     await Promise.all(
       Array.from(queries).map((q) => this.loadQuery(q, { pexelsKey, useVercelApi }))
     );
   }
 
-  async loadQuery(query, { pexelsKey = '', useVercelApi = false, forceRefresh = false } = {}) {
-    if (!query) return null;
-    if (!forceRefresh && this.cache.has(query)) return this.cache.get(query);
+  async loadQuery(query, { pexelsKey = '', useVercelApi = false, forceRefresh = false, pickIndex = 0 } = {}) {
+    const q = (query || '').trim();
+    if (!q) return null;
+    const cacheKey = `${q}#${pickIndex}`;
+    if (!forceRefresh && this.cache.has(cacheKey)) return this.cache.get(cacheKey);
 
-    const entry = { status: 'loading', query, img: null, video: null, objectUrl: null, sourceUrl: null };
-    this.cache.set(query, entry);
+    const entry = { status: 'loading', query: q, pickIndex, img: null, video: null, objectUrl: null, sourceUrl: null, candidates: [] };
+    this.cache.set(q, entry);
+    this.cache.set(cacheKey, entry);
 
     try {
-      let items = [];
-      if (pexelsKey) {
-        const res = await fetch(
-          `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=3`,
-          { headers: { Authorization: pexelsKey } }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          items = (data.videos || []).map((v) => ({
-            image: v.image,
-            videoUrl:
-              (v.video_files || []).find((f) => f.height >= 720 && f.width < f.height)?.link ||
-              v.video_files?.[0]?.link,
-          }));
-        }
-      } else if (useVercelApi) {
-        const res = await fetch('/api/pexels', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          items = data.items || [];
-        }
-      }
+      const items = await this.searchCandidates(q, { pexelsKey, useVercelApi, forceRefresh });
+      entry.candidates = items;
+      const pick = items[pickIndex] || items[0];
 
-      const pick = items[0];
       if (pick?.videoUrl) {
         entry.sourceUrl = pick.videoUrl;
         const blobRes = await fetch(pick.videoUrl, { mode: 'cors' });
@@ -76,7 +98,7 @@ export class BRollManager {
           await new Promise((resolve) => {
             vid.onloadeddata = resolve;
             vid.onerror = resolve;
-            setTimeout(resolve, 4000);
+            setTimeout(resolve, 4500);
           });
           if (vid.readyState >= 2) {
             entry.video = vid;
@@ -108,15 +130,16 @@ export class BRollManager {
         }
       }
     } catch (err) {
-      console.warn('Pexels CORS/fetch fallback for query:', query, err);
+      console.warn('Pexels asset load skipped:', q, err);
     }
 
-    entry.status = 'fallback';
+    entry.status = 'none';
     return entry;
   }
 
-  getAsset(query) {
-    return this.cache.get(query) || null;
+  getAsset(query, pickIndex = 0) {
+    if (!query) return null;
+    return this.cache.get(`${query.trim()}#${pickIndex}`) || this.cache.get(query.trim()) || null;
   }
 
   cleanup() {
@@ -128,5 +151,6 @@ export class BRollManager {
       }
     }
     this.cache.clear();
+    this.searchCache.clear();
   }
 }
