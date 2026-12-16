@@ -1,56 +1,88 @@
 /**
- * Vercel Serverless Function: Audio Chunk Transcription Proxy (Groq Whisper)
- * Supports Hinglish/Roman Urdu continuation prompting, temperature=0, and word timestamps.
+ * Vercel Serverless Function: AssemblyAI Transcription & Diarization Proxy
+ * - POST: receives <4.5MB audio chunk, uploads to AssemblyAI /v2/upload, submits /v2/transcript with speaker_labels + universal-2
+ * - GET ?id=<transcriptId>: polls AssemblyAI /v2/transcript/:id status/utterances/words
  */
+
+const ASSEMBLY_BASE = 'https://api.assemblyai.com/v2';
 
 export async function POST(request) {
   try {
     const incoming = await request.formData();
     const file = incoming.get('file');
     const clientKey = incoming.get('apiKey');
-    const groqKey = (typeof clientKey === 'string' && clientKey.trim()) || process.env.GROQ_API_KEY;
+    const aaiKey = (typeof clientKey === 'string' && clientKey.trim()) || process.env.ASSEMBLYAI_API_KEY;
 
     if (!file) {
-      return Response.json({ error: 'Audio chunk file is required.' }, { status: 400 });
+      return Response.json({ error: 'Audio file is required.' }, { status: 400 });
     }
-    if (!groqKey) {
-      return Response.json({ error: 'GROQ_API_KEY is not configured.' }, { status: 400 });
-    }
-
-    const forward = new FormData();
-    forward.append('file', file);
-    forward.append('model', incoming.get('model') || 'whisper-large-v3-turbo');
-    forward.append('response_format', 'verbose_json');
-    forward.append('temperature', incoming.get('temperature') || '0');
-    forward.append('timestamp_granularities[]', 'word');
-    forward.append('timestamp_granularities[]', 'segment');
-
-    const prompt = incoming.get('prompt');
-    if (typeof prompt === 'string' && prompt.trim()) {
-      forward.append('prompt', prompt.trim());
-    }
-    const language = incoming.get('language');
-    if (typeof language === 'string' && language.trim() && language !== 'auto') {
-      forward.append('language', language.trim());
+    if (!aaiKey) {
+      return Response.json({ error: 'ASSEMBLYAI_API_KEY is not configured.' }, { status: 400 });
     }
 
-    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    const audioBytes = await file.arrayBuffer();
+    const upRes = await fetch(`${ASSEMBLY_BASE}/upload`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${groqKey}` },
-      body: forward,
+      headers: {
+        Authorization: aaiKey,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: audioBytes,
     });
 
-    if (!res.ok) {
-      const err = await res.text();
-      const headers = new Headers({ 'Content-Type': 'application/json' });
-      const retryAfter = res.headers.get('retry-after');
-      if (retryAfter) headers.set('retry-after', retryAfter);
-      return new Response(JSON.stringify({ error: err }), { status: res.status, headers });
+    if (!upRes.ok) {
+      const err = await upRes.text();
+      return Response.json({ error: err }, { status: upRes.status });
+    }
+    const { upload_url } = await upRes.json();
+
+    const language = incoming.get('language');
+    const transcriptBody = {
+      audio_url: upload_url,
+      speech_models: ['universal-2'],
+      speaker_labels: true,
+    };
+    if (typeof language === 'string' && (language === 'en' || language === 'hi' || language === 'ur')) {
+      transcriptBody.language_code = language;
+    } else {
+      transcriptBody.language_detection = true;
     }
 
-    const data = await res.json();
+    const trRes = await fetch(`${ASSEMBLY_BASE}/transcript`, {
+      method: 'POST',
+      headers: {
+        Authorization: aaiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(transcriptBody),
+    });
+
+    const data = await trRes.json();
+    if (!trRes.ok) {
+      return Response.json({ error: data.error || 'AssemblyAI transcript submit failed' }, { status: trRes.status });
+    }
     return Response.json(data);
   } catch (err) {
-    return Response.json({ error: err.message || 'Transcription proxy error' }, { status: 500 });
+    return Response.json({ error: err.message || 'AssemblyAI proxy error' }, { status: 500 });
+  }
+}
+
+export async function GET(request) {
+  try {
+    const url = new URL(request.url);
+    const id = url.searchParams.get('id');
+    const headerKey = request.headers.get('x-assemblyai-key');
+    const aaiKey = (typeof headerKey === 'string' && headerKey.trim()) || process.env.ASSEMBLYAI_API_KEY;
+
+    if (!id) return Response.json({ error: 'Transcript id is required.' }, { status: 400 });
+    if (!aaiKey) return Response.json({ error: 'ASSEMBLYAI_API_KEY is not configured.' }, { status: 400 });
+
+    const res = await fetch(`${ASSEMBLY_BASE}/transcript/${encodeURIComponent(id)}`, {
+      headers: { Authorization: aaiKey },
+    });
+    const data = await res.json();
+    return Response.json(data, { status: res.status });
+  } catch (err) {
+    return Response.json({ error: err.message || 'AssemblyAI poll error' }, { status: 500 });
   }
 }
