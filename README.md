@@ -1,15 +1,15 @@
-# AI VIDEO EDITOR — 2-Speaker Podcast to 5 Unique Reels Studio
+# AI VIDEO EDITOR — Single-Speaker Podcast Reels Studio
 
-A **free, zero-watermark, Black & Blue** studio that turns 1–3 hour 16:9 podcasts into **5 unique 20–32 second vertical Reels** with automatic active-speaker centering, Pinterest-inspired layouts, cinema sound design, restrained motion graphics, storyboarding, and IG/FB/TikTok SEO.
+A **free, zero-watermark, Black & Blue** studio that converts 1–3 hour 16:9 two-speaker podcasts into **5 ready-made 20–32s vertical Reels** using editorial psychology, single-speaker centering, Pexels B-roll cutaways, After-Effects style motion sequences, sound design, and word-by-word highlighted subtitles.
 
-## Features
-- **Auto Active-Speaker Framing (16:9 → 9:16):** Detects Left Host vs Right Guest speech/motion and centers whoever is speaking (plus Dual Split-Screen and Reaction PiP layouts).
-- **5 Unique Pinterest-Inspired Templates:**
-  1. **Active Speaker Cut** (Auto Left ↔ Right centered 9:16 cuts)
-  2. **Pinterest Dual Split** (Host Top / Guest Bottom with center seam captions)
-  3. **Reaction PiP Cam** (Main active speaker + corner listener reaction bubble)
-  4. **DOAC Cinema Matte** (16:9 widescreen studio frame on obsidian matte)
-  5. **Minimalist Editorial** (Clean headline + restrained mid-clip callout)
-- **Full-Episode Tone & Multi-Zone Curation:** Scans the entire 1–3 hr timeline (not just the opening minutes) to generate 5 distinct 20–32s viral angles + IG/FB/TikTok SEO kit.
-- **Procedural Cinema Sound Design (`js/sound-design.js`):** Real synthesized Whoosh, Bass Impact, Soft Pop, and Riser SFX synced to Storyboard transitions in preview & export.
-- **100% Free & Zero Watermark:** Renders 1080×1920 or 720×1280 9:16 video directly in-browser.
+## Core Pipeline
+1. **Full Podcast Analysis (`openai/gpt-oss-120b` / Gemini / Local):** Understands episode tone and selects 5 distinct viral moments spread across the entire episode.
+2. **Strict Single-Speaker 9:16 Centering:** Displays ONLY the person speaking (centered dead-on in 9:16), alternating between medium chest-up and tight close-up punch-ins, switching cleanly when the second speaker talks.
+3. **Script-Driven Storyboarding:** Places Pexels B-roll cutaways (`api/pexels.mjs` + `js/broll-engine.js`), iOS viewer frames, dotted-grid masked speaker bullets, and curved milestone kinetic beats ONLY where the script calls for them.
+4. **Word-by-Word Editorial Subtitles:** Highlights only key emotional/power words with serif italics & color contrast — zero boxy AI clutter.
+5. **Cinema SFX & Zero-Watermark Export:** Synthesized Whoosh, Camera Shutter, Pop, Riser & Bass Impact synced to cuts.
+
+## Optional Vercel Environment Variables
+- `GROQ_API_KEY` — Auto speech-to-text + `openai/gpt-oss-120b` storyboarding
+- `PEXELS_API_KEY` — Real portrait HD B-roll cutaways from Pexels
+- `GEMINI_API_KEY` — Optional Gemini 2.5 Flash analyzer
