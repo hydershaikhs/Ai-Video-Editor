@@ -1,6 +1,7 @@
 /**
  * Hybrid 1080x1920 MP4 (H.264 + AAC) & ZIP Exporter
- * - Supports 3-bus mixed audio (Original Speech + Cinema SFX + Subtle Ambient Music)
+ * - Supports 3-bus mixed audio routed through soft-knee DynamicsCompressor limiter (zero clipping)
+ * - Uses full audiovisual ActiveSpeakerTracker + Face Calibration + Diarized Segments
  * - Transcodes MediaRecorder WebM -> true H.264 + AAC MP4 via FFmpeg.wasm when browser records WebM
  * - Packages all selected reels + SRT + Storyboard/SEO into a real `.zip` archive
  */
@@ -54,6 +55,7 @@ async function transcodeWebmToMp4(webmBlob, onProgress = () => {}) {
 
 export async function exportReelVideo({
   reel,
+  segments = [],
   mediaUrl = null,
   isAudioOnly = true,
   brollManager = null,
@@ -66,7 +68,8 @@ export async function exportReelVideo({
   renderer.setResolution(resolution.width, resolution.height);
 
   const tracker = new ActiveSpeakerTracker();
-  tracker.reset(reel.hostLeftPan ?? -56);
+  tracker.reset(reel.speakerProfile || null);
+  tracker.setPanOverrides(reel.hostLeftPan ?? -56, reel.guestRightPan ?? 56, reel.speakerProfile);
   const sfxEngine = new CinemaSoundEngine();
 
   const mimeType = pickBestMimeType();
@@ -81,6 +84,7 @@ export async function exportReelVideo({
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   audioCtx = new AudioCtx();
   const audioDest = audioCtx.createMediaStreamDestination();
+  const masterBus = sfxEngine.createMasterBus(audioCtx, audioDest);
 
   const originalVol = settings.originalMuted ? 0 : (settings.originalVolume ?? 1.0);
   const sfxVol = settings.sfxMuted ? 0 : (settings.sfxVolume ?? 0.4);
@@ -101,17 +105,18 @@ export async function exportReelVideo({
     mediaEl.currentTime = reel.startSec;
     await new Promise((resolve) => {
       mediaEl.onseeked = resolve;
+      setTimeout(resolve, 1500);
     });
 
     const srcNode = audioCtx.createMediaElementSource(mediaEl);
     const speechGain = audioCtx.createGain();
     speechGain.gain.value = originalVol;
     srcNode.connect(speechGain);
-    speechGain.connect(audioDest);
+    speechGain.connect(masterBus);
   }
 
   if (musicVol > 0.005) {
-    bgmHandle = sfxEngine.startBackgroundMusic(audioCtx, audioDest, musicVol, reel.musicMood || 'editorial');
+    bgmHandle = sfxEngine.startBackgroundMusic(audioCtx, masterBus, musicVol, reel.musicMood || 'editorial');
   }
   audioDest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
 
@@ -146,24 +151,28 @@ export async function exportReelVideo({
 
       if (sfxVol > 0.01) {
         if (reel.sfxCues?.length) {
-          sfxEngine.triggerSfxCues(audioCtx, audioDest, reel.id, reel.sfxCues, clipTime, sfxVol);
+          sfxEngine.triggerSfxCues(audioCtx, masterBus, reel.id, reel.sfxCues, clipTime, sfxVol);
         } else if (activeScene) {
-          sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, sfxVol);
+          sfxEngine.triggerIfBeatEntered(audioCtx, masterBus, reel.id, activeSceneIdx, activeScene, clipTime, sfxVol);
         }
       }
 
-      const activePanX = tracker.update({
+      const cameraState = tracker.update({
         videoEl: mediaEl,
         speakerFocus: activeScene?.speakerFocus || 'auto',
+        segments,
+        absTimeSec: reel.startSec + clipTime,
+        clipTimeSec: clipTime,
         hostLeftPan: reel.hostLeftPan ?? -56,
         guestRightPan: reel.guestRightPan ?? 56,
-        clipTimeSec: clipTime,
-        transition: activeScene?.transition || 'smooth',
+        calibration: reel.speakerProfile,
+        cropTightness: activeScene?.cropTightness || 'medium',
+        transition: activeScene?.transition || 'smooth-pan',
       });
 
       const brollAsset =
         brollManager && activeScene?.visualMode === 'broll-cutaway' && activeScene?.brollQuery
-          ? brollManager.getAsset(activeScene.brollQuery)
+          ? brollManager.getAsset(activeScene.brollQuery, activeScene.brollPickIdx || 0)
           : null;
 
       renderer.renderFrame({
@@ -174,11 +183,17 @@ export async function exportReelVideo({
         brollAsset,
         settings: {
           ...settings,
-          hostLeftPan: reel.hostLeftPan ?? -56,
-          guestRightPan: reel.guestRightPan ?? 56,
+          accentColor: reel.accentColor || settings.accentColor,
+          highlightColor: reel.highlightColor || settings.highlightColor,
+          subtitleMainColor: reel.subtitleMainColor || settings.subtitleMainColor,
+          subtitleStyle: reel.subtitleStyle || settings.subtitleStyle,
+          subtitlePosition: reel.subtitlePosition || settings.subtitlePosition,
+          subtitleAnim: reel.subtitleAnim || settings.subtitleAnim,
+          subtitleBg: reel.subtitleBg || settings.subtitleBg,
+          fontFamily: reel.fontFamily || 'Plus Jakarta Sans',
+          fontSize: reel.fontSize || settings.fontSize || 58,
         },
-        activePanX,
-        activeSide: tracker.activeSide,
+        cameraState,
         showSafeZones: false,
       });
 
@@ -223,6 +238,7 @@ export async function exportReelVideo({
 
 export async function exportAllReelsAsZip({
   reels,
+  segments = [],
   mediaUrl,
   isAudioOnly,
   brollManager,
@@ -235,6 +251,7 @@ export async function exportAllReelsAsZip({
     const reel = reels[i];
     const rendered = await exportReelVideo({
       reel,
+      segments,
       mediaUrl,
       isAudioOnly,
       brollManager,
@@ -253,10 +270,10 @@ export async function exportAllReelsAsZip({
     zipEntries.push({ name: `${folder}/storyboard_and_seo.txt`, data: buildStoryboardSheet(reel) });
   }
 
-  onProgress(98, 'Packaging 5-reel ZIP archive...');
+  onProgress(98, `Packaging ${reels.length}-reel ZIP archive...`);
   const zipBlob = await createZipBlob(zipEntries);
   onProgress(100, 'ZIP archive ready!');
-  return { blob: zipBlob, filename: 'AI_VIDEO_EDITOR_5_Reels_Pack.zip' };
+  return { blob: zipBlob, filename: `AI_VIDEO_EDITOR_${reels.length}_Reels_Pack.zip` };
 }
 
 export function triggerDownload(blob, filename) {
@@ -290,14 +307,12 @@ export function buildStoryboardSheet(reel) {
   const header = [
     `AI VIDEO EDITOR — EDITORIAL STORYBOARD & SEO PACK`,
     `Title: ${reel.title} | Editing Personality: ${reel.personality || 'modern-podcast'}`,
-    `Category: ${reel.category} | Suggested Audience: ${reel.suggestedAudience || 'General'}`,
+    `Category: ${reel.category} | Main Speaker: ${reel.mainSpeaker || 'Auto'} | Audience: ${reel.suggestedAudience || 'General'}`,
     `Source Timecode: ${formatTimecode(reel.startSec)} -> ${formatTimecode(reel.endSec)} (${reel.duration.toFixed(1)}s)`,
     `Main Hook: ${reel.hookOverlay}`,
     `Context: ${reel.contextSummary || ''}`,
     `Why Selected: ${reel.whySelected || ''}`,
     `Viewer Value: ${reel.viewerValue || ''}`,
-    `Retention Reason: ${reel.retentionReason || ''}`,
-    `Viral Assessment: ${reel.viralAssessment || ''}`,
     ``,
     `=== PLATFORM SEO (INSTAGRAM / FACEBOOK / TIKTOK) ===`,
     `SEO Title: ${reel.seo?.title || reel.title}`,
@@ -312,12 +327,12 @@ export function buildStoryboardSheet(reel) {
 
   const scenes = (reel.scenes || []).map(
     (s, i) =>
-      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Mode: ${s.visualMode} | Speaker: ${s.speakerFocus} (${s.cropTightness}) | Trans: ${s.transition} | SFX: ${s.sfx}` +
+      `${i + 1}. [${s.label}] ${s.startOffset}s - ${s.endOffset}s | Mode: ${s.visualMode} | Speaker: ${s.speakerFocus} (${s.cropTightness}) | Move: ${s.cameraMovement || 'slow-push-in'} | Trans: ${s.transition} | SFX: ${s.sfx}` +
       (s.brollQuery ? ` | B-Roll: "${s.brollQuery}"` : '') +
-      `\n   WHAT: ${s.what || ''}\n   HOW:  ${s.how || ''}\n   WHY:  ${s.why || ''}`
+      `\n   DIALOGUE: ${s.dialogue || ''}\n   WHAT: ${s.what || ''}\n   HOW:  ${s.how || ''}\n   WHY:  ${s.why || ''}`
   );
 
-  const script = `\n=== ORIGINAL SPOKEN TRANSCRIPT ===\n${reel.originalTranscript || (reel.words || []).map((w) => w.word).join(' ')}`;
+  const script = `\n=== SPOKEN TRANSCRIPT ===\n${reel.originalTranscript || (reel.words || []).map((w) => w.word).join(' ')}`;
   return [...header, ...scenes, script].join('\n');
 }
 
