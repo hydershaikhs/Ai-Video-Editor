@@ -256,22 +256,32 @@ function bindDashboardAndWizard() {
   document.getElementById('wizBackToClipsBtn').addEventListener('click', () => showWizardStep(3));
   document.getElementById('wizFinishGenerateBtn').addEventListener('click', async () => {
     const reels = state.activeProject?.reels || [];
-    reels.forEach((r) => {
-      if (r.selected) {
-        r.storyboardApproved = true;
-        if ((r.scenes || []).some((s) => s._dialogueEdited)) {
-          const combined = (r.scenes || []).map((s) => s.dialogue || '').join(' ').trim();
-          if (combined) {
-            r.words = alignEditedWords(combined, r.words, r.duration);
-            r.originalTranscript = combined;
-          }
+    const selectedReels = reels.filter((r) => r.selected);
+    selectedReels.forEach((r) => {
+      r.storyboardApproved = true;
+      if ((r.scenes || []).some((s) => s._dialogueEdited)) {
+        const combined = (r.scenes || []).map((s) => s.dialogue || '').join(' ').trim();
+        if (combined) {
+          r.words = alignEditedWords(combined, r.words, r.duration);
+          r.originalTranscript = combined;
         }
       }
+      r.sfxCues = (r.scenes || [])
+        .filter((s) => s.sfx && s.sfx !== 'none')
+        .map((s) => ({ at: Number((s.startOffset + 0.04).toFixed(2)), type: s.sfx }));
     });
+    if (selectedReels.length) {
+      setGlobalProgress(60, 'Preloading approved B-Roll clips before opening Studio...');
+      await brollManager.prefetchForReels(selectedReels, {
+        pexelsKey: state.config.pexelsKey,
+        useVercelApi: state.config.useVercelApi && state.serverCapabilities.hasPexels,
+      });
+    }
     if (state.activeProject) state.activeProject.status = 'completed';
     await persistActiveProject();
     const firstIdx = reels.findIndex((r) => r.selected);
     state.activeReelIdx = firstIdx >= 0 ? firstIdx : 0;
+    setGlobalProgress(100, 'Approved storyboards synced cleanly into Studio!');
     switchView('clips');
   });
 
