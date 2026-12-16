@@ -1,15 +1,51 @@
 /**
  * Vercel Serverless Function: Viral Curiosity-Gap & Storyboard Analyzer
- * Uses Fluid Compute Node.js runtime (no deprecated edge runtime).
+ * Uses Groq `openai/gpt-oss-120b` (with fallback to `llama-3.3-70b-versatile`), Gemini, or Claude.
  */
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { provider = 'gemini', apiKey, transcript, prompt } = body || {};
+    const { provider = 'groq', apiKey, transcript, prompt } = body || {};
 
     if (!transcript) {
       return Response.json({ error: 'Missing transcript payload' }, { status: 400 });
+    }
+
+    if (provider === 'groq') {
+      const key = apiKey || process.env.GROQ_API_KEY;
+      if (!key) {
+        return Response.json({ error: 'GROQ_API_KEY is not configured.' }, { status: 400 });
+      }
+
+      const callGroq = async (model) =>
+        fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.45,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: prompt },
+              { role: 'user', content: `TRANSCRIPT:\n${transcript}` },
+            ],
+          }),
+        });
+
+      let res = await callGroq('openai/gpt-oss-120b');
+      if (!res.ok) {
+        res = await callGroq('llama-3.3-70b-versatile');
+      }
+      if (!res.ok) {
+        return Response.json({ error: await res.text() }, { status: res.status });
+      }
+      const data = await res.json();
+      const result = data?.choices?.[0]?.message?.content || '';
+      return Response.json({ result });
     }
 
     if (provider === 'gemini') {
@@ -27,41 +63,10 @@ export async function POST(request) {
         }),
       });
       if (!res.ok) {
-        const err = await res.text();
-        return Response.json({ error: err }, { status: res.status });
+        return Response.json({ error: await res.text() }, { status: res.status });
       }
       const data = await res.json();
       const result = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return Response.json({ result });
-    }
-
-    if (provider === 'groq') {
-      const key = apiKey || process.env.GROQ_API_KEY;
-      if (!key) {
-        return Response.json({ error: 'GROQ_API_KEY is not configured.' }, { status: 400 });
-      }
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify({
-          model: 'llama-3.3-70b-versatile',
-          temperature: 0.45,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: prompt },
-            { role: 'user', content: `TRANSCRIPT:\n${transcript}` },
-          ],
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.text();
-        return Response.json({ error: err }, { status: res.status });
-      }
-      const data = await res.json();
-      const result = data?.choices?.[0]?.message?.content || '';
       return Response.json({ result });
     }
 
@@ -84,8 +89,7 @@ export async function POST(request) {
         }),
       });
       if (!res.ok) {
-        const err = await res.text();
-        return Response.json({ error: err }, { status: res.status });
+        return Response.json({ error: await res.text() }, { status: res.status });
       }
       const data = await res.json();
       const result = data?.content?.[0]?.text || '';
