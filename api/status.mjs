@@ -1,0 +1,12 @@
+/**
+ * Vercel Serverless Function: Safe Provider Availability Check
+ * Returns booleans only (never exposes actual API keys).
+ */
+
+export async function GET() {
+  return Response.json({
+    hasGroq: Boolean(process.env.GROQ_API_KEY),
+    hasGemini: Boolean(process.env.GEMINI_API_KEY),
+    hasClaude: Boolean(process.env.ANTHROPIC_API_KEY),
+  });
+}
