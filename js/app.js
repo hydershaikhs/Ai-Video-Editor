@@ -59,6 +59,7 @@ const state = {
     useVercelApi: true,
     accentColor: '#3B82F6',
     highlightColor: '#38BDF8',
+    captionLanguage: 'roman',
     fontSize: 60,
     enableZoom: true,
     enableSfx: true,
@@ -104,6 +105,7 @@ function cacheElements() {
     'statusText',
     'statusProgress',
     'loadDemoBtn',
+    'captionLanguageSelect',
     'openTranscriptBtn',
     'openSettingsBtn',
     'reelsList',
@@ -194,6 +196,7 @@ function syncControlsFromConfig() {
 
   el.accentColorInput.value = state.config.accentColor;
   el.highlightColorInput.value = state.config.highlightColor;
+  el.captionLanguageSelect.value = state.config.captionLanguage || 'roman';
   el.fontSizeInput.value = state.config.fontSize;
   el.toggleZoom.checked = state.config.enableZoom;
   el.toggleSfx.checked = state.config.enableSfx;
@@ -220,6 +223,11 @@ function bindEvents() {
   });
 
   el.loadDemoBtn.addEventListener('click', () => loadDemoPodcast(true));
+  el.captionLanguageSelect.addEventListener('change', (e) => {
+    state.config.captionLanguage = e.target.value;
+    saveConfig();
+    setStatus(100, `Caption language set to: ${e.target.options[e.target.selectedIndex].text}`);
+  });
   el.openSettingsBtn.addEventListener('click', () => el.settingsModal.classList.remove('hidden'));
   el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
   el.saveSettingsBtn.addEventListener('click', async () => {
@@ -473,6 +481,7 @@ async function handleMediaUpload(file) {
         chunks,
         groqKey: state.config.groqKey,
         useVercelApi: useServerGroq && !state.config.groqKey,
+        captionLanguage: state.config.captionLanguage,
         onProgress: (pct, m) => setStatus(40 + Math.round(pct * 0.4), m),
       });
       state.segments = segments;
@@ -566,6 +575,7 @@ async function runViralAnalysis(showStatus = true) {
       apiKey,
       useVercelApi: serverCanRun && !apiKey,
       durationSec: state.durationSec,
+      captionLanguage: state.config.captionLanguage,
       onProgress: (pct, msg) => {
         if (showStatus) setStatus(pct, msg);
       },
@@ -875,8 +885,12 @@ function startPlayback() {
     }
 
     const activeIdx = (reel.scenes || []).findIndex((s) => state.clipTime >= s.startOffset && state.clipTime <= s.endOffset);
-    if (state.config.enableSfx && activeIdx >= 0 && !el.hiddenMediaVideo.muted) {
-      sfxEngine.triggerIfBeatEntered(state.previewAudioCtx, null, reel.id, activeIdx, reel.scenes[activeIdx], state.clipTime, 0.35);
+    if (state.config.enableSfx && !el.hiddenMediaVideo.muted) {
+      if (reel.sfxCues?.length) {
+        sfxEngine.triggerSfxCues(state.previewAudioCtx, null, reel.id, reel.sfxCues, state.clipTime, 0.35);
+      } else if (activeIdx >= 0) {
+        sfxEngine.triggerIfBeatEntered(state.previewAudioCtx, null, reel.id, activeIdx, reel.scenes[activeIdx], state.clipTime, 0.35);
+      }
     }
 
     drawCurrentFrame();
