@@ -18,29 +18,34 @@ export async function POST(request) {
         return Response.json({ error: 'GROQ_API_KEY is not configured.' }, { status: 400 });
       }
 
-      const callGroq = async (model) =>
-        fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const callGroq = async (model, useJsonFormat = true) => {
+        const body = {
+          model,
+          temperature: 0.35,
+          messages: [
+            { role: 'system', content: prompt },
+            { role: 'user', content: transcript },
+          ],
+        };
+        if (useJsonFormat) body.response_format = { type: 'json_object' };
+        return fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${key}`,
           },
-          body: JSON.stringify({
-            model,
-            temperature: 0.35,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: prompt },
-              { role: 'user', content: transcript },
-            ],
-          }),
+          body: JSON.stringify(body),
         });
+      };
 
-      let res = await callGroq('openai/gpt-oss-120b');
-      if (!res.ok) {
-        res = await callGroq('llama-3.3-70b-versatile');
+      const models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+      let res = null;
+      for (const m of models) {
+        res = await callGroq(m, true);
+        if (res.status === 400) res = await callGroq(m, false);
+        if (res.ok) break;
       }
-      if (!res.ok) {
+      if (!res || !res.ok) {
         return Response.json({ error: await res.text() }, { status: res.status });
       }
       const data = await res.json();
