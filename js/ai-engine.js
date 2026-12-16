@@ -292,26 +292,93 @@ export async function transcribeWithAssemblyAI({
   return allSegments;
 }
 
-export function buildCompactTranscript(segments, maxChars = 115000) {
-  const lines = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.speaker ? `[${s.speaker}] ` : ''}${s.text}`);
-  const joined = lines.join('\n');
-  if (joined.length <= maxChars) return joined;
-  const step = Math.ceil(lines.length / 1900);
-  return lines.filter((_, idx) => idx % step === 0).join('\n').slice(0, maxChars);
+export function estimateTokens(text = '') {
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.ceil(ascii * 0.3 + nonAscii * 1.25);
 }
 
-async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userPrompt }) {
+export function buildCompactTranscript(segments, maxTokens = 3200) {
+  const lines = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.speaker ? `[${s.speaker}] ` : ''}${s.text}`);
+  const joined = lines.join('\n');
+  if (estimateTokens(joined) <= maxTokens) return joined;
+
+  // Evenly sample lines across the entire segment list while strictly staying under maxTokens
+  let selected = [];
+  let tok = 0;
+  const estTotal = estimateTokens(joined);
+  const ratio = estTotal / Math.max(400, maxTokens * 0.92);
+  const step = Math.max(1, Math.ceil(ratio));
+  for (let i = 0; i < lines.length; i += step) {
+    const lineTok = estimateTokens(lines[i]) + 2;
+    if (tok + lineTok > maxTokens) break;
+    selected.push(lines[i]);
+    tok += lineTok;
+  }
+  return selected.join('\n');
+}
+
+function buildEpisodeActs(segments, durationSec, maxActs = 6, maxTokensPerAct = 2800) {
+  const startMin = segments[0]?.start || 0;
+  const endMax = Math.max(durationSec || 0, segments[segments.length - 1]?.end || 60);
+  const span = Math.max(1, endMax - startMin);
+  const actCount = Math.max(1, Math.min(maxActs, Math.ceil(span / 480)));
+  const actLen = span / actCount;
+
+  const acts = [];
+  for (let a = 0; a < actCount; a++) {
+    const aStart = startMin + a * actLen;
+    const aEnd = a === actCount - 1 ? endMax + 1 : aStart + actLen;
+    const sliceSegs = segments.filter((s) => s.start >= aStart && s.start < aEnd);
+    if (!sliceSegs.length) continue;
+    acts.push({
+      actIndex: a + 1,
+      actTotal: actCount,
+      startSec: aStart,
+      endSec: aEnd,
+      transcript: buildCompactTranscript(sliceSegs, maxTokensPerAct),
+    });
+  }
+  return acts;
+}
+
+function parseWaitSeconds(errText = '', retryHeader = 0) {
+  if (retryHeader && Number.isFinite(Number(retryHeader)) && Number(retryHeader) > 0) {
+    return Math.min(65, Math.ceil(Number(retryHeader)) + 1);
+  }
+  const m = errText.match(/try again in\s*(?:(\d+)m)?\s*([\d.]+)s/i);
+  if (!m) return 12;
+  return Math.min(65, Math.max(4, Math.ceil(Number(m[1] || 0) * 60 + Number(m[2] || 0)) + 1));
+}
+
+async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userPrompt, modelHint = 0, onWait = null }) {
   const cleanKey = parseKeyList(apiKey)[0] || '';
   let rawJsonText = '';
   if (useVercelApi) {
-    const res = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, apiKey: cleanKey, transcript: userPrompt, prompt: systemPrompt }),
-    });
-    if (!res.ok) throw new Error(`Server analysis failed: ${(await res.text()).slice(0, 180)}`);
-    const payload = await res.json();
-    rawJsonText = typeof payload.result === 'string' ? payload.result : JSON.stringify(payload);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const res = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, apiKey: cleanKey, transcript: userPrompt, prompt: systemPrompt, modelHint: modelHint + attempt }),
+      });
+      if (res.ok) {
+        const payload = await res.json();
+        rawJsonText = typeof payload.result === 'string' ? payload.result : JSON.stringify(payload);
+        break;
+      }
+      const errText = await res.text();
+      if (res.status === 429 && attempt < 3) {
+        const waitSec = parseWaitSeconds(errText, res.headers.get('retry-after'));
+        if (onWait) onWait(`Groq TPM cooldown — waiting ${waitSec}s before continuing analysis...`);
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        continue;
+      }
+      throw new Error(`Server analysis failed: ${errText.slice(0, 180)}`);
+    }
   } else if (provider === 'groq') {
     const keys = parseKeyList(apiKey);
     const callGroq = async (model, useJsonFormat = true, keyToUse = cleanKey) => {
@@ -331,21 +398,38 @@ async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userP
       });
     };
 
-    const models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    const baseModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    const offset = Math.abs(Number(modelHint) || 0) % baseModels.length;
+    const models = [...baseModels.slice(offset), ...baseModels.slice(0, offset)];
     let res = null;
-    for (let mi = 0; mi < models.length; mi++) {
-      const m = models[mi];
-      const keyToUse = keys[mi % Math.max(1, keys.length)] || cleanKey;
-      res = await callGroq(m, true, keyToUse);
-      if (res.status === 400) res = await callGroq(m, false, keyToUse);
-      if (res.status === 429) {
-        const nextKey = keys[(mi + 1) % Math.max(1, keys.length)] || keyToUse;
-        await new Promise((r) => setTimeout(r, 1500));
-        res = await callGroq(m, false, nextKey);
+    let lastErrText = '';
+
+    for (let round = 0; round < 3; round++) {
+      let sawRateLimit = false;
+      let maxWait = 12;
+
+      for (let mi = 0; mi < models.length; mi++) {
+        const m = models[mi];
+        const keyToUse = keys[(round + mi) % Math.max(1, keys.length)] || cleanKey;
+        res = await callGroq(m, true, keyToUse);
+        if (res.status === 400) res = await callGroq(m, false, keyToUse);
+        if (res.ok) break;
+
+        lastErrText = await res.text();
+        if (res.status === 429) {
+          sawRateLimit = true;
+          maxWait = Math.max(maxWait, parseWaitSeconds(lastErrText, res.headers.get('retry-after')));
+        }
       }
-      if (res.ok) break;
+      if (res?.ok) break;
+      if (sawRateLimit && round < 2) {
+        if (onWait) onWait(`Groq TPM busy — waiting ${maxWait}s before resuming analysis...`);
+        await new Promise((r) => setTimeout(r, maxWait * 1000));
+        continue;
+      }
+      throw new Error(`Groq error: ${lastErrText.slice(0, 220)}`);
     }
-    if (!res || !res.ok) throw new Error(`Groq error: ${(await res?.text())?.slice(0, 180)}`);
+
     const data = await res.json();
     rawJsonText = data?.choices?.[0]?.message?.content || '';
   } else if (provider === 'gemini') {
@@ -414,21 +498,133 @@ export async function analyzePodcastForViralReels({
     throw new Error('Cloud AI provider (Groq / Gemini / Claude) is required for authentic creative analysis. Configure an API key or Vercel env.');
   }
 
-  const compactTranscript = buildCompactTranscript(segments);
-  onProgress(20, `Pass 1/2: Analyzing complete podcast transcript (${provider.toUpperCase()})...`);
-  const pass1 = await callLlmJson({
-    provider,
-    apiKey,
-    useVercelApi,
-    systemPrompt: PASS1_CURATION_PROMPT,
-    userPrompt: `COMPLETE PODCAST TRANSCRIPT:\n${compactTranscript}`,
-  });
+  const fullLinesText = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.speaker ? `[${s.speaker}] ` : ''}${s.text}`).join('\n');
+  const tokenLimit = provider === 'groq' ? 3200 : 28000;
+  let pass1;
+  let candidates = [];
 
-  if (!Array.isArray(pass1.reels) || pass1.reels.length === 0) {
-    throw new Error('AI returned zero valid moments from the transcript.');
+  if (estimateTokens(fullLinesText) <= tokenLimit) {
+    onProgress(20, `Pass 1/2: Analyzing complete podcast transcript (${provider.toUpperCase()})...`);
+    pass1 = await callLlmJson({
+      provider,
+      apiKey,
+      useVercelApi,
+      systemPrompt: PASS1_CURATION_PROMPT,
+      userPrompt: `COMPLETE PODCAST TRANSCRIPT:\n${fullLinesText}`,
+      onWait: (m) => onProgress(22, m),
+    });
+  } else {
+    // Hierarchical Map-Reduce scan across the entire 1-3 hour episode so we never exceed Groq's 8,000 TPM limit
+    const acts = buildEpisodeActs(segments, durationSec, 3, 2000);
+    const mapPrompt = `You are a Podcast Clip Scout analyzing ONE chronological section (Act) of a long podcast.
+Select the BEST 3 distinct complete mini-story moments (20 to 32 seconds long) in this Act with strong curiosity hooks, humor, emotional storytelling, problem-solving, or surprising insights. Never invent timestamps outside the lines shown.
+Return STRICT JSON:
+{
+  "actTone": "brief tone",
+  "candidates": [
+    {
+      "startSec": 420.0,
+      "endSec": 446.0,
+      "title": "4-6 word title",
+      "mainHook": "short punchy hook",
+      "category": "Problem Solver | Contrarian Truth | Unexpected Reveal | Humor / Story | Emotional Insight | Actionable Blueprint",
+      "whySelected": "1-sentence reason",
+      "snippet": "brief 1-sentence summary of the spoken arc"
+    }
+  ]
+}`;
+
+    let lastMapError = '';
+    for (let ai = 0; ai < acts.length; ai++) {
+      const act = acts[ai];
+      onProgress(
+        10 + Math.round((ai / acts.length) * 28),
+        `Pass 1A: Scanning podcast Act ${act.actIndex}/${act.actTotal} (${formatTimecode(act.startSec)}–${formatTimecode(act.endSec)})...`
+      );
+      try {
+        const mapRes = await callLlmJson({
+          provider,
+          apiKey,
+          useVercelApi,
+          modelHint: ai,
+          systemPrompt: mapPrompt,
+          userPrompt: `ACT ${act.actIndex}/${act.actTotal}:\n${act.transcript}`,
+          onWait: (m) => onProgress(15 + Math.round((ai / acts.length) * 25), m),
+        });
+        const list =
+          (Array.isArray(mapRes?.candidates) && mapRes.candidates) ||
+          (Array.isArray(mapRes?.clips) && mapRes.clips) ||
+          (Array.isArray(mapRes?.moments) && mapRes.moments) ||
+          (Array.isArray(mapRes?.reels) && mapRes.reels) ||
+          [];
+        if (list.length) candidates.push(...list);
+      } catch (mapErr) {
+        lastMapError = mapErr?.message || String(mapErr);
+        console.warn(`Act ${act.actIndex} scan skipped:`, mapErr);
+      }
+    }
+
+    if (!candidates.length) {
+      if (lastMapError) {
+        throw new Error(`Could not extract candidate highlights (${lastMapError}). Please retry.`);
+      }
+      // Fallback: distribute 6 evenly spaced 25s slices across the transcript so Stage 1B can refine them
+      for (let k = 0; k < 6; k++) {
+        const seg = segments[Math.min(segments.length - 1, Math.floor((k / 6) * segments.length))];
+        if (seg) {
+          candidates.push({
+            startSec: seg.start,
+            endSec: Math.min(durationSec || seg.start + 26, seg.start + 26),
+            title: `Key Moment #${k + 1}`,
+            mainHook: seg.text.slice(0, 60),
+            category: 'Storytelling',
+            whySelected: 'Selected highlight window from episode timeline',
+            snippet: seg.text,
+          });
+        }
+      }
+    }
+
+    const keptCandidates = [];
+    for (const c of candidates) {
+      if (estimateTokens(JSON.stringify([...keptCandidates, c])) > 1800 && keptCandidates.length >= 6) break;
+      keptCandidates.push(c);
+    }
+
+    onProgress(40, `Pass 1B: Curating best 6 diverse reels from ${keptCandidates.length} episode candidates...`);
+    pass1 = await callLlmJson({
+      provider,
+      apiKey,
+      useVercelApi,
+      modelHint: 0,
+      systemPrompt: PASS1_CURATION_PROMPT,
+      userPrompt: `SHORTLISTED EPISODE CANDIDATES ACROSS THE FULL PODCAST:\n${JSON.stringify(keptCandidates)}`,
+      onWait: (m) => onProgress(42, m),
+    });
   }
 
-  const baseReels = hydrateReelsWithWords(pass1.reels.slice(0, 6), segments, creativePrefs);
+  let curatedReels = Array.isArray(pass1?.reels)
+    ? pass1.reels
+    : Array.isArray(pass1?.clips)
+    ? pass1.clips
+    : [];
+
+  if (candidates.length > 0 && curatedReels.length < 6 && durationSec >= 180) {
+    const usedStarts = new Set(curatedReels.map((r) => Math.round(Number(r.startSec) || 0)));
+    for (const c of candidates) {
+      if (curatedReels.length >= 6) break;
+      const st = Math.round(Number(c.startSec) || 0);
+      if (![...usedStarts].some((u) => Math.abs(u - st) < 15)) {
+        usedStarts.add(st);
+        curatedReels.push({ ...c, contextSummary: c.snippet || c.whySelected });
+      }
+    }
+  }
+
+  if (curatedReels.length === 0) {
+    throw new Error('AI returned zero valid moments from the transcript.');
+  }
+  const baseReels = hydrateReelsWithWords(curatedReels.slice(0, 6), segments, creativePrefs);
 
   onProgress(50, 'Pass 2/2: Creative Director planning unique storyboards, speaker turns, B-roll & SFX...');
   let directedCount = 0;
@@ -449,8 +645,10 @@ export async function analyzePodcastForViralReels({
           provider,
           apiKey,
           useVercelApi,
+          modelHint: idx,
           systemPrompt: pass2Prompt,
           userPrompt: `CLIP TITLE: ${reel.title}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+          onWait: (m) => onProgress(50 + Math.round((directedCount / baseReels.length) * 45), m),
         });
 
         if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
@@ -584,11 +782,12 @@ export function extractWordsForRange(segments, startSec, endSec) {
 }
 
 export function detectEmphasisWords(words = [], explicitList = []) {
-  const set = new Set((explicitList || []).map((w) => w.toLowerCase().replace(/[^\w]/g, '')).filter(Boolean));
+  const stripPunct = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const set = new Set((explicitList || []).flatMap((w) => String(w || '').split(/\s+/)).map(stripPunct).filter(Boolean));
   if (set.size === 0) {
     const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|mindset|goal|succeed|galti|sabse|kyunki|paisa|mehnat|asli)$/i;
     for (const w of words) {
-      const clean = w.word.toLowerCase().replace(/[^\w]/g, '');
+      const clean = stripPunct(w.word);
       if (powerRegex.test(clean) || clean.length >= 8) set.add(clean);
     }
   }
