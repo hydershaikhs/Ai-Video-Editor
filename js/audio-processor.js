@@ -93,16 +93,38 @@ export function encodeWav16k(samples, sampleRate = 16000) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+async function toSameOriginBlobUrl(url, mimeType, transform = null) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url} (${res.status})`);
+  if (transform) {
+    const code = transform(await res.text());
+    return URL.createObjectURL(new Blob([code], { type: mimeType }));
+  }
+  const buf = await res.arrayBuffer();
+  return URL.createObjectURL(new Blob([buf], { type: mimeType }));
+}
+
 let sharedFfmpeg = null;
 export async function getFFmpegInstance(onLog = () => {}) {
   if (sharedFfmpeg) return sharedFfmpeg;
-  const { FFmpeg } = await import('https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js');
+  const baseEsm = 'https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm';
+  const coreBase = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
+  const { FFmpeg } = await import(`${baseEsm}/index.js`);
+
+  // Create same-origin blob: URLs so browser never throws cross-origin Worker SecurityError
+  const [classWorkerURL, coreURL, wasmURL] = await Promise.all([
+    toSameOriginBlobUrl(`${baseEsm}/worker.js`, 'application/javascript', (code) =>
+      code
+        .replace(/from\s+["']\.\/const\.js["']/g, `from "${baseEsm}/const.js"`)
+        .replace(/from\s+["']\.\/errors\.js["']/g, `from "${baseEsm}/errors.js"`)
+    ),
+    toSameOriginBlobUrl(`${coreBase}/ffmpeg-core.js`, 'application/javascript'),
+    toSameOriginBlobUrl(`${coreBase}/ffmpeg-core.wasm`, 'application/wasm'),
+  ]);
+
   const ffmpeg = new FFmpeg();
   ffmpeg.on('log', ({ message }) => onLog(message));
-  await ffmpeg.load({
-    coreURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js',
-    wasmURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.wasm',
-  });
+  await ffmpeg.load({ classWorkerURL, coreURL, wasmURL });
   sharedFfmpeg = ffmpeg;
   return ffmpeg;
 }
@@ -118,7 +140,7 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
   const CHUNK_SECONDS = options.chunkSeconds || (useVercelProxy ? 115 : 580);
   const isLongPodcast = durationSec && durationSec > 900;
 
-  if (file.size <= MAX_DIRECT_DECODE_BYTES && !isLongPodcast) {
+  if (file.size <= MAX_DIRECT_DECODE_BYTES && !isLongPodcast && !options.forceFfmpeg) {
     try {
       onProgress(10, 'Decoding audio track in browser...');
       const arrayBuf = await file.arrayBuffer();
