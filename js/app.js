@@ -2,8 +2,7 @@ import { extractAudioChunks, formatTimecode, parseTranscriptText, probeMediaFile
 import {
   analyzePodcastForViralReels,
   regenerateSingleClipDirector,
-  transcribeChunksWithGroq,
-  transcribeWithDeepgram,
+  transcribeWithAssemblyAI,
 } from './ai-engine.js';
 import { BRollManager } from './broll-engine.js';
 import { EDITING_KNOWLEDGE_BASE, EDITING_PERSONALITIES, loadCreativePreferences } from './editing-knowledge-base.js';
@@ -38,8 +37,8 @@ const state = {
   serverCapabilities: { hasGroq: false, hasGemini: false, hasClaude: false, hasPexels: false, hasRenderWorker: false },
   config: {
     provider: 'groq',
+    assemblyaiKey: '',
     groqKey: '',
-    deepgramKey: '',
     pexelsKey: '',
     geminiKey: '',
     claudeKey: '',
@@ -109,7 +108,7 @@ async function detectServerStatus() {
   const el = document.getElementById('setServerStatusText');
   if (el) {
     const s = state.serverCapabilities;
-    el.textContent = `Server Env — Groq: ${s.hasGroq ? 'Ready' : 'Not set'} | Pexels: ${s.hasPexels ? 'Ready' : 'Not set'} | FFmpeg Worker: ${s.hasRenderWorker ? 'Connected' : 'Browser Fallback'}`;
+    el.textContent = `Server Env — AssemblyAI: ${s.hasAssemblyAI ? 'Ready' : 'Not set'} | Groq AI: ${s.hasGroq ? 'Ready' : 'Not set'} | Pexels: ${s.hasPexels ? 'Ready' : 'Not set'} | Worker: ${s.hasRenderWorker ? 'Connected' : 'Browser'}`;
   }
 }
 
@@ -321,57 +320,43 @@ async function runWizardAnalysis() {
     let durationSec = segments?.length ? segments[segments.length - 1].end : state.pendingWizardFile?.info?.duration || 0;
 
     if (!segments && state.pendingWizardFile) {
-      const hasDeepgram = Boolean(state.config.deepgramKey);
-      if (!state.config.groqKey && state.config.useVercelApi && !state.serverCapabilities.hasGroq) {
+      const aaiKey = (state.config.assemblyaiKey || '').trim();
+      if (!aaiKey && state.config.useVercelApi && !state.serverCapabilities.hasAssemblyAI) {
         await detectServerStatus();
       }
-      const useServerGroq = Boolean(state.config.useVercelApi && state.serverCapabilities.hasGroq);
-      if (!hasDeepgram && !state.config.groqKey && !useServerGroq) {
-        throw new Error('Transcription key not configured. Add GROQ_API_KEY in Vercel Env (or Settings), or add a Deepgram key.');
+      const useServerAai = Boolean(state.config.useVercelApi && state.serverCapabilities.hasAssemblyAI);
+      if (!aaiKey && !useServerAai) {
+        throw new Error('AssemblyAI API key not configured. Add ASSEMBLYAI_API_KEY in Vercel Env or paste it in Settings.');
       }
 
-      const useProxy = useServerGroq && !state.config.groqKey;
+      const useProxy = useServerAai && !aaiKey;
       const file = state.pendingWizardFile.file;
-      const engineTag = hasDeepgram ? 'deepgram' : (useProxy ? 'proxy' : 'direct');
-      const fileSig = `${file.name}|${file.size}|${engineTag}`;
+      const fileSig = `${file.name}|${file.size}|aai_${useProxy ? 'proxy' : 'direct'}`;
       let chunks;
 
       if (state.pendingChunkCache?.fileSig === fileSig && state.pendingChunkCache.chunks?.length) {
         chunks = state.pendingChunkCache.chunks;
-        const doneCount = state.pendingChunkCache.results.filter(Boolean).length;
-        updateWiz(35, `Resuming from saved cache (${doneCount}/${chunks.length} chunks already transcribed)...`);
+        updateWiz(35, 'Reusing extracted audio track...');
       } else {
-        updateWiz(10, hasDeepgram ? 'Extracting single fast 24kbps speech track...' : 'Extracting compact 24kbps speech chunks locally...');
+        updateWiz(10, useProxy ? 'Extracting compact 24kbps MP3 chunks for Vercel...' : 'Extracting single compact speech track for AssemblyAI...');
         chunks = await extractAudioChunks(
           file,
           durationSec,
           (p, m) => updateWiz(Math.round(p * 0.35), m),
-          { useVercelProxy: useProxy, singleAudio: hasDeepgram }
+          { useVercelProxy: useProxy, singleAudio: !useProxy }
         );
         state.pendingChunkCache = { fileSig, chunks, results: new Array(chunks.length) };
       }
       if (state.cancelRequested) return;
 
-      if (hasDeepgram) {
-        segments = await transcribeWithDeepgram({
-          chunks,
-          deepgramKey: state.config.deepgramKey,
-          captionLanguage: lang,
-          onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
-        });
-      } else {
-        segments = await transcribeChunksWithGroq({
-          chunks,
-          groqKey: state.config.groqKey,
-          useVercelApi: useProxy,
-          captionLanguage: lang,
-          existingResults: state.pendingChunkCache.results,
-          onChunkDone: (idx, item) => {
-            if (state.pendingChunkCache) state.pendingChunkCache.results[idx] = item;
-          },
-          onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
-        });
-      }
+      segments = await transcribeWithAssemblyAI({
+        chunks,
+        assemblyaiKey: aaiKey,
+        useVercelApi: useProxy,
+        captionLanguage: lang,
+        shouldCancel: () => state.cancelRequested,
+        onProgress: (p, m) => updateWiz(35 + Math.round(p * 0.35), m),
+      });
     }
 
     if (state.cancelRequested) return;
@@ -688,8 +673,8 @@ function bindProjectsSettingsAndAuth() {
   document.getElementById('setAccountEmail').value = u.email || '';
   document.getElementById('setDefaultLang').value = state.config.captionLanguage;
   document.getElementById('setProvider').value = state.config.provider;
+  document.getElementById('setAssemblyKey').value = state.config.assemblyaiKey || '';
   document.getElementById('setGroqKey').value = state.config.groqKey;
-  document.getElementById('setDeepgramKey').value = state.config.deepgramKey || '';
   document.getElementById('setPexelsKey').value = state.config.pexelsKey;
   document.getElementById('setGeminiKey').value = state.config.geminiKey;
   document.getElementById('setUseVercel').checked = state.config.useVercelApi;
@@ -702,8 +687,8 @@ function bindProjectsSettingsAndAuth() {
     });
     state.config.captionLanguage = document.getElementById('setDefaultLang').value;
     state.config.provider = document.getElementById('setProvider').value;
+    state.config.assemblyaiKey = document.getElementById('setAssemblyKey').value.trim();
     state.config.groqKey = document.getElementById('setGroqKey').value.trim();
-    state.config.deepgramKey = document.getElementById('setDeepgramKey').value.trim();
     state.config.pexelsKey = document.getElementById('setPexelsKey').value.trim();
     state.config.geminiKey = document.getElementById('setGeminiKey').value.trim();
     state.config.useVercelApi = document.getElementById('setUseVercel').checked;
