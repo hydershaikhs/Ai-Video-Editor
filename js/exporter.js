@@ -111,8 +111,12 @@ export async function exportReelVideo({
       const activeSceneIdx = (reel.scenes || []).findIndex((s) => clipTime >= s.startOffset && clipTime <= s.endOffset);
       const activeScene = activeSceneIdx >= 0 ? reel.scenes[activeSceneIdx] : null;
 
-      if (enableSfx && activeScene) {
-        sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, 0.45);
+      if (enableSfx) {
+        if (reel.sfxCues?.length) {
+          sfxEngine.triggerSfxCues(audioCtx, audioDest, reel.id, reel.sfxCues, clipTime, 0.45);
+        } else if (activeScene) {
+          sfxEngine.triggerIfBeatEntered(audioCtx, audioDest, reel.id, activeSceneIdx, activeScene, clipTime, 0.45);
+        }
       }
 
       const activePanX = tracker.update({
