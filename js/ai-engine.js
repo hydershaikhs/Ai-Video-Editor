@@ -7,7 +7,7 @@
  *   exact word-synced B-roll queries, restrained motion beats, SFX cues, and highlighted words.
  */
 
-import { formatTimecode, interpolateWords } from './audio-processor.js';
+import { formatTimecode, interpolateWords, preserveWordsInLanguage } from './audio-processor.js';
 import {
   EDITING_PERSONALITIES,
   loadCreativePreferences,
@@ -74,51 +74,35 @@ export function buildPass2DirectorPrompt(captionLanguage = 'roman', prefs = load
   const personality = EDITING_PERSONALITIES.find((p) => p.id === personalityId) || EDITING_PERSONALITIES[2];
   const kbPrompt = retrieveKnowledgeRulesPrompt(prefs);
 
-  const langRuleMap = {
-    roman: `LANGUAGE RULE (ROMAN URDU): Preserve spoken English words in English. Convert ANY Devanagari Hindi or Perso-Arabic Urdu script words into clean, natural ROMAN URDU matching exact spoken pronunciation (never rewrite meaning or convert Roman/English into Hindi script!). Keep index "i" 1:1.`,
-    hinglish: `LANGUAGE RULE (HINGLISH): Preserve mixed Hinglish in natural Latin/English spelling exactly as spoken (do NOT convert Hinglish or English to Devanagari Hindi script!). Keep index "i" 1:1.`,
-    english: `LANGUAGE RULE (ENGLISH): Preserve exact clean English spelling and punctuation without translating. Keep index "i" 1:1.`,
-    hindi: `LANGUAGE RULE (HINDI): Preserve spoken Hindi in accurate Devanagari script and English technical terms naturally. Keep index "i" 1:1.`,
-    urdu: `LANGUAGE RULE (URDU): Write Urdu dialogue cleanly in Perso-Arabic Urdu script while keeping English terms accurate. Keep index "i" 1:1.`,
-  };
-  const langRule = langRuleMap[captionLanguage] || langRuleMap.roman;
-
-  return `You are a Premiere Pro / After Effects Creative Director directing ONE selected 20-32s podcast clip.
+  return `You are a Premiere Pro / After Effects Creative Director directing ONE selected podcast clip.
 EDITING PERSONALITY FOR THIS CLIP: "${personality.name}" (${personality.desc})
 
 ${kbPrompt}
 
-${langRule}
-
-CONTENT-DRIVEN GRAPHICS & EDITING DECISIONS:
-- Choose "speakerFocus" per scene from real diarization ("auto", "host-left" = Speaker A, "guest-right" = Speaker B, "wide-safe").
-- Choose "cameraMovement" per scene ("static", "slow-push-in", "subtle-punch-in", "smooth-pan").
-- Choose "visualMode" ONLY when it supports meaning:
-  * "speaker-only": default strong human delivery & emotion
-  * "broll-cutaway": concrete visual metaphor ("brollQuery" 2-4 visual English search words for Pexels)
-  * "kinetic-callout": short editorial punchphrase overlay (non-blocking) -> fill graphicData.keyword + graphicData.label
-  * "stat-counter": ONLY when speaker states a number/stat -> fill graphicData.numberTarget, graphicData.unit, graphicData.prefix, graphicData.label
-  * "growth-chart": progression/compounding curve -> fill graphicData.keyword + graphicData.chartBars (4-5 ints 10..100)
-  * "process-flow": 3 sequential steps -> fill graphicData.steps (3 concise strings)
-  * "comparison-vs": contrasting two things -> fill graphicData.leftTitle, leftDesc, rightTitle, rightDesc
-  * "speaker-takeaway": summary bullets -> fill graphicData.bullets (3 concise takeaways from THIS clip)
-- Choose 4-8 "emphasisWords" from your normalizedWords and subtle "sfxCues".
+STRICT ONE-SOURCE-OF-TRUTH RULES:
+- You are given the EXACT numbered spoken Beats ([BEAT 0], [BEAT 1], ...) extracted from the audio with exact dialogue and diarized Speaker IDs.
+- Do NOT rewrite spoken dialogue, do NOT invent timestamps, and do NOT invent unrelated graphics.
+- Return ONE direction item in "beatDirections" for EVERY Beat index 0..N-1.
+- Pick "highlightKeywords": 4 to 8 exact words/short phrases copied verbatim from the Beats that express the main problem, emotion, or insight.
+- Pick "visualMode" per Beat strictly matching THAT Beat's exact sentence meaning:
+  * "speaker-only": default strong human delivery & eye contact
+  * "broll-cutaway": ONLY when Beat's concrete noun/action benefits from visual B-roll -> concise English "brollQuery" (2-4 words)
+  * "kinetic-callout": short editorial punchphrase directly from THAT Beat -> fill graphicData.keyword + graphicData.label
+  * "stat-counter": ONLY if THAT Beat speaks a number/metric -> fill graphicData.numberTarget, unit, prefix, label
+  * "growth-chart": progression discussed in THAT Beat -> fill graphicData.keyword + graphicData.chartBars
+  * "process-flow": 2-3 steps explained in THAT Beat -> fill graphicData.steps
+  * "comparison-vs": explicit contrast in THAT Beat -> fill graphicData.leftTitle, leftDesc, rightTitle, rightDesc
+  * "speaker-takeaway": concluding takeaway bullets directly from THIS clip -> fill graphicData.bullets
+- Leave "speakerFocus" aligned to the Beat's diarized Speaker ID ("auto", "host-left", "guest-right", or "wide-safe").
 
 Return STRICT JSON ONLY:
 {
-  "normalizedWords": [{"i": 0, "w": "Word"}],
-  "emphasisWords": ["focus", "mistake"],
+  "highlightKeywords": ["biggest", "problem", "management"],
   "musicMood": "editorial | emotional | tense | none",
-  "sfxCues": [
-    {"at": 0.05, "type": "subtle-whoosh"},
-    {"at": 12.40, "type": "soft-pop"}
-  ],
-  "scenes": [
+  "beatDirections": [
     {
+      "beatIndex": 0,
       "label": "OPENING HOOK",
-      "startOffset": 0,
-      "endOffset": 4.0,
-      "dialogue": "Exact spoken words in this scene",
       "visualMode": "speaker-only",
       "speakerFocus": "auto",
       "cropTightness": "tight",
@@ -128,9 +112,7 @@ Return STRICT JSON ONLY:
       "brollQuery": "",
       "displayKeyword": "",
       "graphicData": {},
-      "what": "What the speaker says & visual shown",
-      "how": "Framing, transition & pacing execution",
-      "why": "Editorial reason this serves retention & emotion"
+      "why": "Editorial reason tied strictly to this sentence"
     }
   ]
 }`;
@@ -652,10 +634,10 @@ Return STRICT JSON:
     throw new Error('AI returned zero valid moments from the transcript.');
   }
 
-  const baseReels = hydrateReelsWithWords(curatedReels.slice(0, 6), segments, creativePrefs).map((r, i) => ({
+  const baseReels = hydrateReelsWithWords(curatedReels.slice(0, 6), segments, creativePrefs, captionLanguage).map((r, i) => ({
     ...r,
     mainSpeaker: curatedReels[i]?.mainSpeaker || 'Auto Detected',
-    previewTranscript: curatedReels[i]?.previewTranscript || curatedReels[i]?.snippet || r.originalTranscript,
+    previewTranscript: r.originalTranscript,
     selected: false, // Step 3 approval: user manually checks 1, multiple, or all 6!
     storyboardGenerated: false,
     storyboardApproved: false,
@@ -700,7 +682,10 @@ export async function generateStoryboardsForSelectedClips({
         directedCount++;
         continue;
       }
-      const indexedScript = reel.words.map((w, wi) => `[${wi} @ ${w.start.toFixed(2)}s] ${w.word}`).join('\n');
+      const canonicalBeats = buildCanonicalClauseBeats(reel.words, reel.hookOverlay, reel.category);
+      const beatOutline = canonicalBeats
+        .map((b) => `[BEAT ${b.beatIndex} @ ${b.startOffset.toFixed(2)}s–${b.endOffset.toFixed(2)}s | Diarized: ${b.speakerFocus === 'guest-right' ? 'Speaker B' : 'Speaker A'}]: "${b.dialogue}"`)
+        .join('\n');
       const pass2Prompt = buildPass2DirectorPrompt(captionLanguage, creativePrefs, reel.personality);
 
       try {
@@ -710,46 +695,46 @@ export async function generateStoryboardsForSelectedClips({
           useVercelApi,
           modelHint: idx,
           systemPrompt: pass2Prompt,
-          userPrompt: `CLIP TITLE: ${reel.title}\nSPEAKER PROFILE: ${reel.speakerProfile?.note || 'Auto audiovisual match'}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+          userPrompt: `CLIP TITLE: ${reel.title}\nSPEAKER CALIBRATION: ${reel.speakerProfile?.note || 'Auto'}\nCANONICAL TIMELINE BEATS (ONE SOURCE OF TRUTH):\n${beatOutline}`,
           onWait: (m) => onProgress(15 + Math.round((directedCount / reels.length) * 80), m),
         });
 
-        if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
-          const map = new Map(directed.normalizedWords.map((nw) => [Number(nw.i), String(nw.w || '').trim()]));
-          reel.words = reel.words.map((orig, wi) => ({ ...orig, word: map.get(wi) || orig.word }));
-          reel.originalTranscript = reel.words.map((w) => w.word).join(' ');
-        }
-
-        if (Array.isArray(directed.emphasisWords) && directed.emphasisWords.length > 0) {
-          reel.emphasisWords = detectEmphasisWords(reel.words, directed.emphasisWords);
+        const kwList = directed.highlightKeywords || directed.emphasisWords;
+        if (Array.isArray(kwList) && kwList.length > 0) {
+          reel.emphasisWords = detectEmphasisWords(reel.words, kwList);
         }
 
         if (directed.musicMood) reel.musicMood = directed.musicMood;
 
-        if (Array.isArray(directed.scenes) && directed.scenes.length > 0) {
-          reel.scenes = directed.scenes.map((s) => ({
-            ...s,
-            visualMode: VISUAL_MODES.some((v) => v.id === s.visualMode) ? s.visualMode : 'speaker-only',
-            speakerFocus: s.speakerFocus || 'auto',
-            cropTightness: s.cropTightness || 'medium',
-            cameraMovement: s.cameraMovement || 'slow-push-in',
-            transition: s.transition || 'hard-cut',
-            sfx: s.sfx || 'none',
-            brollQuery: s.brollQuery || '',
-            displayKeyword: s.displayKeyword || s.graphicData?.keyword || '',
-            dialogue: s.dialogue || '',
-            graphicData: s.graphicData || {},
-            bullets: Array.isArray(s.graphicData?.bullets) ? s.graphicData.bullets : (Array.isArray(s.bullets) ? s.bullets : []),
-          }));
-        }
-
-        if (Array.isArray(directed.sfxCues) && directed.sfxCues.length > 0) {
-          reel.sfxCues = directed.sfxCues
-            .map((c) => ({ at: Number(c.at) || 0, type: c.type || 'soft-pop' }))
-            .filter((c) => c.at >= 0 && c.at <= reel.duration);
-        }
+        const dirList = Array.isArray(directed.beatDirections) ? directed.beatDirections : (Array.isArray(directed.scenes) ? directed.scenes : []);
+        reel.scenes = canonicalBeats.map((beat, bi) => {
+          const d = dirList.find((item) => Number(item.beatIndex) === bi) || dirList[bi] || {};
+          const vis = VISUAL_MODES.some((v) => v.id === d.visualMode) ? d.visualMode : beat.visualMode;
+          return {
+            ...beat,
+            label: d.label || beat.label,
+            visualMode: vis,
+            speakerFocus: d.speakerFocus && d.speakerFocus !== 'auto' ? d.speakerFocus : beat.speakerFocus,
+            cropTightness: d.cropTightness || beat.cropTightness,
+            cameraMovement: d.cameraMovement || beat.cameraMovement,
+            transition: d.transition || beat.transition,
+            sfx: d.sfx || beat.sfx,
+            brollQuery: vis === 'broll-cutaway' ? (d.brollQuery || '') : '',
+            displayKeyword: d.displayKeyword || d.graphicData?.keyword || beat.displayKeyword,
+            graphicData: d.graphicData || beat.graphicData || {},
+            bullets: Array.isArray(d.graphicData?.bullets) ? d.graphicData.bullets : (Array.isArray(d.bullets) ? d.bullets : beat.bullets || []),
+            why: d.why || beat.why,
+          };
+        });
+        reel.sfxCues = reel.scenes
+          .filter((s) => s.sfx && s.sfx !== 'none')
+          .map((s) => ({ at: Number((s.startOffset + 0.04).toFixed(2)), type: s.sfx }));
       } catch (err) {
         console.warn(`Pass 2 Director fallback on clip ${idx + 1}:`, err);
+        reel.scenes = canonicalBeats;
+        reel.sfxCues = canonicalBeats
+          .filter((s) => s.sfx && s.sfx !== 'none')
+          .map((s) => ({ at: Number((s.startOffset + 0.04).toFixed(2)), type: s.sfx }));
       } finally {
         reel.storyboardGenerated = true;
         reel._originalSnapshot = JSON.stringify(reel);
@@ -798,46 +783,72 @@ export async function regenerateSingleClipDirector({
     throw new Error('Configure a cloud AI key (Groq / Gemini / Claude) to regenerate with AI.');
   }
 
-  const indexedScript = reel.words.map((w, wi) => `[${wi} @ ${w.start.toFixed(2)}s] ${w.word}`).join('\n');
+  const canonicalBeats = buildCanonicalClauseBeats(reel.words, reel.hookOverlay, reel.category);
+  const beatOutline = canonicalBeats
+    .map((b) => `[BEAT ${b.beatIndex} @ ${b.startOffset.toFixed(2)}s–${b.endOffset.toFixed(2)}s | Diarized: ${b.speakerFocus === 'guest-right' ? 'Speaker B' : 'Speaker A'}]: "${b.dialogue}"`)
+    .join('\n');
   const pass2Prompt = buildPass2DirectorPrompt(captionLanguage, creativePrefs, reel.personality);
   const directed = await callLlmJson({
     provider,
     apiKey,
     useVercelApi,
     systemPrompt: pass2Prompt,
-    userPrompt: `REGENERATE CREATIVE DIRECTION WITH FRESH PACING.\nCLIP TITLE: ${reel.title}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+    userPrompt: `REGENERATE FRESH DIRECTION FOR CANONICAL BEATS.\nCLIP TITLE: ${reel.title}\n${beatOutline}`,
   });
 
-  if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
-    const map = new Map(directed.normalizedWords.map((nw) => [Number(nw.i), String(nw.w || '').trim()]));
-    reel.words = reel.words.map((orig, wi) => ({ ...orig, word: map.get(wi) || orig.word }));
-  }
-  if (Array.isArray(directed.emphasisWords) && directed.emphasisWords.length > 0) {
-    reel.emphasisWords = detectEmphasisWords(reel.words, directed.emphasisWords);
+  const kwList = directed.highlightKeywords || directed.emphasisWords;
+  if (Array.isArray(kwList) && kwList.length > 0) {
+    reel.emphasisWords = detectEmphasisWords(reel.words, kwList);
   }
   if (directed.musicMood) reel.musicMood = directed.musicMood;
-  if (Array.isArray(directed.scenes) && directed.scenes.length > 0) {
-    reel.scenes = directed.scenes.map((s) => ({
-      ...s,
-      visualMode: VISUAL_MODES.some((v) => v.id === s.visualMode) ? s.visualMode : 'speaker-only',
-      speakerFocus: s.speakerFocus || 'auto',
-      cropTightness: s.cropTightness || 'medium',
-      transition: s.transition || 'hard-cut',
-      sfx: s.sfx || 'none',
-      brollQuery: s.brollQuery || '',
-      displayKeyword: s.displayKeyword || '',
-      bullets: Array.isArray(s.bullets) ? s.bullets : [],
-    }));
+  const dirList = Array.isArray(directed.beatDirections) ? directed.beatDirections : (Array.isArray(directed.scenes) ? directed.scenes : []);
+  if (dirList.length > 0) {
+    reel.scenes = canonicalBeats.map((beat, bi) => {
+      const d = dirList.find((item) => Number(item.beatIndex) === bi) || dirList[bi] || {};
+      const vis = VISUAL_MODES.some((v) => v.id === d.visualMode) ? d.visualMode : beat.visualMode;
+      return {
+        ...beat,
+        label: d.label || beat.label,
+        visualMode: vis,
+        speakerFocus: d.speakerFocus && d.speakerFocus !== 'auto' ? d.speakerFocus : beat.speakerFocus,
+        cropTightness: d.cropTightness || beat.cropTightness,
+        cameraMovement: d.cameraMovement || beat.cameraMovement,
+        transition: d.transition || beat.transition,
+        sfx: d.sfx || beat.sfx,
+        brollQuery: vis === 'broll-cutaway' ? (d.brollQuery || '') : '',
+        displayKeyword: d.displayKeyword || d.graphicData?.keyword || beat.displayKeyword,
+        graphicData: d.graphicData || beat.graphicData || {},
+        bullets: Array.isArray(d.graphicData?.bullets) ? d.graphicData.bullets : (Array.isArray(d.bullets) ? d.bullets : beat.bullets || []),
+        why: d.why || beat.why,
+      };
+    });
   }
-  if (Array.isArray(directed.sfxCues) && directed.sfxCues.length > 0) {
-    reel.sfxCues = directed.sfxCues
-      .map((c) => ({ at: Number(c.at) || 0, type: c.type || 'soft-pop' }))
-      .filter((c) => c.at >= 0 && c.at <= reel.duration);
-  }
+  reel.sfxCues = reel.scenes
+    .filter((s) => s.sfx && s.sfx !== 'none')
+    .map((s) => ({ at: Number((s.startOffset + 0.04).toFixed(2)), type: s.sfx }));
   return reel;
 }
 
-export function extractWordsForRange(segments, startSec, endSec) {
+export function snapRangeToSentenceBounds(segments = [], rawStart = 0, rawEnd = 25) {
+  if (!segments.length) return { startSec: rawStart, endSec: rawEnd };
+  const firstIdx = Math.max(0, segments.findIndex((s) => s.end > rawStart + 0.1));
+  const snappedStart = segments[firstIdx]?.start ?? rawStart;
+
+  let lastIdx = firstIdx;
+  for (let i = firstIdx; i < segments.length; i++) {
+    const dur = segments[i].end - snappedStart;
+    if (dur <= 36) lastIdx = i;
+    if (segments[i].end >= rawEnd && dur >= 15) {
+      lastIdx = i;
+      break;
+    }
+    if (dur > 36) break;
+  }
+  const snappedEnd = Math.max(snappedStart + 12, segments[lastIdx]?.end ?? rawEnd);
+  return { startSec: Number(snappedStart.toFixed(2)), endSec: Number(snappedEnd.toFixed(2)) };
+}
+
+export function extractWordsForRange(segments, startSec, endSec, captionLanguage = 'roman') {
   const clipSegments = (segments || []).filter((s) => s.end >= startSec && s.start <= endSec);
   const words = [];
   for (const seg of clipSegments) {
@@ -848,35 +859,114 @@ export function extractWordsForRange(segments, startSec, endSec) {
           word: w.word,
           start: Math.max(0, w.start - startSec),
           end: Math.max(0.08, w.end - startSec),
+          speaker: seg.speaker || 'host-left',
         });
       }
     }
   }
-  return words;
+  return preserveWordsInLanguage(words, captionLanguage);
+}
+
+/**
+ * Builds Canonical Clause Beats directly from real spoken word timestamps + AssemblyAI diarization.
+ */
+export function buildCanonicalClauseBeats(words = [], hookText = '', category = 'Storytelling') {
+  if (!words.length) return buildEditorialStoryboard(24, hookText, category);
+  const beats = [];
+  let bucket = [];
+  let bucketStartIdx = 0;
+
+  const flushBeat = (endIdx) => {
+    if (!bucket.length) return;
+    const spkCounts = { 'host-left': 0, 'guest-right': 0 };
+    bucket.forEach((w) => {
+      const s = w.speaker === 'guest-right' ? 'guest-right' : 'host-left';
+      spkCounts[s]++;
+    });
+    const majoritySpk = spkCounts['guest-right'] > spkCounts['host-left'] ? 'guest-right' : 'host-left';
+    const bIdx = beats.length;
+    beats.push({
+      beatIndex: bIdx,
+      label: bIdx === 0 ? 'OPENING HOOK' : `BEAT ${bIdx + 1}`,
+      startOffset: Number(bucket[0].start.toFixed(2)),
+      endOffset: Number(Math.max(bucket[bucket.length - 1].end, bucket[0].start + 1.0).toFixed(2)),
+      wordStartIdx: bucketStartIdx,
+      wordEndIdx: endIdx,
+      dialogue: bucket.map((w) => w.word).join(' '),
+      visualMode: 'speaker-only',
+      speakerFocus: majoritySpk,
+      cropTightness: bIdx === 0 ? 'tight' : 'medium',
+      cameraMovement: bIdx === 0 ? 'subtle-punch-in' : 'slow-push-in',
+      transition: bIdx === 0 ? 'hard-cut' : 'smooth-pan',
+      sfx: bIdx === 0 ? 'subtle-whoosh' : 'none',
+      brollQuery: '',
+      displayKeyword: '',
+      graphicData: {},
+      bullets: [],
+      why: 'Aligned 1:1 to spoken clause timestamps & diarized active speaker',
+    });
+    bucket = [];
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (bucket.length === 0) bucketStartIdx = i;
+    bucket.push(w);
+
+    const next = words[i + 1];
+    const spanSec = w.end - bucket[0].start;
+    const gap = next ? next.start - w.end : 0;
+    const spkChanged = next && next.speaker && w.speaker && next.speaker !== w.speaker;
+    const atPunct = /[.?!।]$/.test(w.word);
+
+    if (
+      !next ||
+      (spkChanged && spanSec >= 1.5) ||
+      (atPunct && spanSec >= 3.5) ||
+      (gap > 0.48 && spanSec >= 3.0) ||
+      (bucket.length >= 22 && spanSec >= 5.5)
+    ) {
+      flushBeat(i);
+    }
+  }
+
+  // Merge tiny trailing beat (<1.2s) cleanly into previous if >1 beats exist
+  if (beats.length > 1 && beats[beats.length - 1].endOffset - beats[beats.length - 1].startOffset < 1.2) {
+    const tail = beats.pop();
+    const prev = beats[beats.length - 1];
+    prev.endOffset = tail.endOffset;
+    prev.wordEndIdx = tail.wordEndIdx;
+    prev.dialogue = `${prev.dialogue} ${tail.dialogue}`.trim();
+  }
+  return beats;
 }
 
 export function detectEmphasisWords(words = [], explicitList = []) {
   const stripPunct = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-  const set = new Set((explicitList || []).flatMap((w) => String(w || '').split(/\s+/)).map(stripPunct).filter(Boolean));
-  if (set.size === 0) {
-    const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|mindset|goal|succeed|galti|sabse|kyunki|paisa|mehnat|asli)$/i;
-    for (const w of words) {
-      const clean = stripPunct(w.word);
-      if (powerRegex.test(clean) || clean.length >= 8) set.add(clean);
-    }
+  const spokenSet = new Set(words.map((w) => stripPunct(w.word)).filter(Boolean));
+  const candidateTokens = (explicitList || []).flatMap((w) => String(w || '').split(/\s+/)).map(stripPunct).filter(Boolean);
+  // Keep ONLY emphasis words that actually exist inside this clip's spoken transcript!
+  const verified = Array.from(new Set(candidateTokens.filter((tok) => spokenSet.size === 0 || spokenSet.has(tok))));
+  if (verified.length > 0) return verified.slice(0, 10);
+
+  const fallback = [];
+  const powerRegex = /^(\d+%?|\$?\d+[km]?|secret|truth|never|always|mistake|problem|money|focus|wrong|stop|million|crore|lakh|mindset|goal|succeed|galti|sabse|kyunki|paisa|mehnat|asli|perfect|time|future|decision|dreams)$/i;
+  for (const w of words) {
+    const clean = stripPunct(w.word);
+    if ((powerRegex.test(clean) || clean.length >= 8) && !fallback.includes(clean)) fallback.push(clean);
   }
-  return Array.from(set).slice(0, 10);
+  return fallback.slice(0, 8);
 }
 
-export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreativePreferences()) {
+export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreativePreferences(), captionLanguage = 'roman') {
   const personalities = EDITING_PERSONALITIES.map((p) => p.id);
 
   return reels.slice(0, 6).map((reel, idx) => {
-    const startSec = Math.max(0, Number(reel.startSec) || 0);
-    const rawEnd = Number(reel.endSec) || startSec + 25;
-    const endSec = Math.max(startSec + 15, Math.min(startSec + 36, rawEnd));
-    const duration = endSec - startSec;
-    const words = extractWordsForRange(segments, startSec, endSec);
+    const snapped = snapRangeToSentenceBounds(segments, Math.max(0, Number(reel.startSec) || 0), Number(reel.endSec) || 25);
+    const startSec = snapped.startSec;
+    const endSec = snapped.endSec;
+    const duration = Math.max(2, Number((endSec - startSec).toFixed(2)));
+    const words = extractWordsForRange(segments, startSec, endSec, captionLanguage);
     const originalTranscript = words.map((w) => w.word).join(' ');
     const emphasisWords = detectEmphasisWords(words, reel.emphasisWords);
     const personality = EDITING_PERSONALITIES.some((p) => p.id === reel.personality)
@@ -886,12 +976,12 @@ export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreat
     const scenes =
       Array.isArray(reel.scenes) && reel.scenes.length > 0
         ? reel.scenes
-        : buildEditorialStoryboard(duration, reel.mainHook || reel.title, reel.category || 'Storytelling', idx, creativePrefs);
+        : buildCanonicalClauseBeats(words, reel.mainHook || reel.title, reel.category || 'Storytelling');
 
     const sfxCues =
       Array.isArray(reel.sfxCues) && reel.sfxCues.length > 0
         ? reel.sfxCues
-        : scenes.filter((s) => s.sfx && s.sfx !== 'none').map((s) => ({ at: s.startOffset + 0.05, type: s.sfx }));
+        : scenes.filter((s) => s.sfx && s.sfx !== 'none').map((s) => ({ at: s.startOffset + 0.04, type: s.sfx }));
 
     return {
       id: reel.id || `reel-${idx + 1}`,
