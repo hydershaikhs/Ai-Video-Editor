@@ -17,9 +17,12 @@ import {
 export const VISUAL_MODES = [
   { id: 'speaker-only', label: 'Speaker Center Shot', desc: 'Clean single-speaker 9:16 framing (medium or tight close-up)' },
   { id: 'broll-cutaway', label: 'Pexels B-Roll Cutaway', desc: 'Contextual portrait stock video/photo supporting spoken line' },
-  { id: 'cinema-quote-card', label: 'Editorial Quote Card', desc: 'Restrained obsidian-blue glass emphasis beat' },
-  { id: 'kinetic-data-arc', label: 'Kinetic Trajectory Arc', desc: 'Clean animated diagram/milestone beat for numbers or shifts' },
-  { id: 'speaker-takeaway', label: 'Masked Speaker + Points', desc: 'Speaker cutout paired with 3 key takeaway lines' },
+  { id: 'kinetic-callout', label: 'Kinetic Phrase Callout', desc: 'Non-blocking editorial callout card + directional pointer' },
+  { id: 'stat-counter', label: 'Animated Number / Stat', desc: 'Live count-up statistic & meter bar from spoken numbers' },
+  { id: 'growth-chart', label: 'Animated Growth Chart', desc: 'Multi-bar animated trajectory diagram for progress/shifts' },
+  { id: 'process-flow', label: '3-Step Process Diagram', desc: 'Animated step-by-step workflow nodes with connectors' },
+  { id: 'comparison-vs', label: 'Comparison Split (VS)', desc: '2-column contrast card (Old Way vs New / Mistake vs Truth)' },
+  { id: 'speaker-takeaway', label: 'Speaker + Key Points', desc: 'Circular speaker frame paired with 3 key spoken takeaways' },
 ];
 
 export const PASS1_CURATION_PROMPT = `You are an experienced Podcast Video Editor & Creative Director.
@@ -47,6 +50,8 @@ Return STRICT JSON ONLY:
       "personality": "cinematic-documentary | premium-editorial | modern-podcast | minimalist-storytelling | kinetic-typography | educational-explainer | emotional-storytelling | dynamic-social",
       "startSec": 420.0,
       "endSec": 447.0,
+      "mainSpeaker": "Speaker A | Speaker B | Both",
+      "previewTranscript": "Exact spoken quote formatted in the requested writing style (English / Roman Urdu / Hinglish / Hindi / Urdu)",
       "contextSummary": "Complete context of what is happening in this conversation",
       "whySelected": "Why this clip stands out across the entire episode",
       "viewerValue": "Concrete takeaway or clarity this gives the viewer",
@@ -69,12 +74,14 @@ export function buildPass2DirectorPrompt(captionLanguage = 'roman', prefs = load
   const personality = EDITING_PERSONALITIES.find((p) => p.id === personalityId) || EDITING_PERSONALITIES[2];
   const kbPrompt = retrieveKnowledgeRulesPrompt(prefs);
 
-  const langRule =
-    captionLanguage === 'roman'
-      ? `LANGUAGE RULE: Keep English words in English. Convert any Devanagari Hindi or Perso-Arabic Urdu script words into clean, natural ROMAN URDU / HINGLISH matching the spoken pronunciation (never rewrite meaning or translate English into Hindi or vice versa). Index "i" MUST match 1:1.`
-      : captionLanguage === 'hindi'
-      ? `LANGUAGE RULE: Keep spoken Hindi in accurate Devanagari script and English terms naturally. Fix minor ASR typos only while keeping index "i" 1:1.`
-      : `LANGUAGE RULE: Preserve the speaker's original spoken words accurately while fixing minor ASR typos, keeping index "i" 1:1.`;
+  const langRuleMap = {
+    roman: `LANGUAGE RULE (ROMAN URDU): Preserve spoken English words in English. Convert ANY Devanagari Hindi or Perso-Arabic Urdu script words into clean, natural ROMAN URDU matching exact spoken pronunciation (never rewrite meaning or convert Roman/English into Hindi script!). Keep index "i" 1:1.`,
+    hinglish: `LANGUAGE RULE (HINGLISH): Preserve mixed Hinglish in natural Latin/English spelling exactly as spoken (do NOT convert Hinglish or English to Devanagari Hindi script!). Keep index "i" 1:1.`,
+    english: `LANGUAGE RULE (ENGLISH): Preserve exact clean English spelling and punctuation without translating. Keep index "i" 1:1.`,
+    hindi: `LANGUAGE RULE (HINDI): Preserve spoken Hindi in accurate Devanagari script and English technical terms naturally. Keep index "i" 1:1.`,
+    urdu: `LANGUAGE RULE (URDU): Write Urdu dialogue cleanly in Perso-Arabic Urdu script while keeping English terms accurate. Keep index "i" 1:1.`,
+  };
+  const langRule = langRuleMap[captionLanguage] || langRuleMap.roman;
 
   return `You are a Premiere Pro / After Effects Creative Director directing ONE selected 20-32s podcast clip.
 EDITING PERSONALITY FOR THIS CLIP: "${personality.name}" (${personality.desc})
@@ -83,18 +90,25 @@ ${kbPrompt}
 
 ${langRule}
 
-THINK STEP-BY-STEP BEFORE OUTPUTTING JSON:
-- What is the speaker actually communicating and feeling?
-- Detect consistent speaker turns ("host-left" vs "guest-right") based on dialogue Q&A boundaries — show ONLY the active speaker centered in 9:16.
-- Place B-roll ("broll-cutaway") ONLY if a concrete visual improves comprehension, keeping it short (2.5-4.5s) and returning to the speaker.
-- Place at most 1 restrained motion graphic beat ("cinema-quote-card", "kinetic-data-arc", or "speaker-takeaway") if it clarifies a number, shift, or key point. Do NOT add graphics just because they exist.
-- Choose 4-8 "emphasisWords" from your normalizedWords and subtle timestamped "sfxCues".
+CONTENT-DRIVEN GRAPHICS & EDITING DECISIONS:
+- Choose "speakerFocus" per scene from real diarization ("auto", "host-left" = Speaker A, "guest-right" = Speaker B, "wide-safe").
+- Choose "cameraMovement" per scene ("static", "slow-push-in", "subtle-punch-in", "smooth-pan").
+- Choose "visualMode" ONLY when it supports meaning:
+  * "speaker-only": default strong human delivery & emotion
+  * "broll-cutaway": concrete visual metaphor ("brollQuery" 2-4 visual English search words for Pexels)
+  * "kinetic-callout": short editorial punchphrase overlay (non-blocking) -> fill graphicData.keyword + graphicData.label
+  * "stat-counter": ONLY when speaker states a number/stat -> fill graphicData.numberTarget, graphicData.unit, graphicData.prefix, graphicData.label
+  * "growth-chart": progression/compounding curve -> fill graphicData.keyword + graphicData.chartBars (4-5 ints 10..100)
+  * "process-flow": 3 sequential steps -> fill graphicData.steps (3 concise strings)
+  * "comparison-vs": contrasting two things -> fill graphicData.leftTitle, leftDesc, rightTitle, rightDesc
+  * "speaker-takeaway": summary bullets -> fill graphicData.bullets (3 concise takeaways from THIS clip)
+- Choose 4-8 "emphasisWords" from your normalizedWords and subtle "sfxCues".
 
 Return STRICT JSON ONLY:
 {
   "normalizedWords": [{"i": 0, "w": "Word"}],
   "emphasisWords": ["focus", "mistake"],
-  "musicMood": "editorial | emotional | none",
+  "musicMood": "editorial | emotional | tense | none",
   "sfxCues": [
     {"at": 0.05, "type": "subtle-whoosh"},
     {"at": 12.40, "type": "soft-pop"}
@@ -104,14 +118,16 @@ Return STRICT JSON ONLY:
       "label": "OPENING HOOK",
       "startOffset": 0,
       "endOffset": 4.0,
+      "dialogue": "Exact spoken words in this scene",
       "visualMode": "speaker-only",
-      "speakerFocus": "host-left",
+      "speakerFocus": "auto",
       "cropTightness": "tight",
+      "cameraMovement": "subtle-punch-in",
       "transition": "hard-cut",
       "sfx": "subtle-whoosh",
       "brollQuery": "",
       "displayKeyword": "",
-      "bullets": [],
+      "graphicData": {},
       "what": "What the speaker says & visual shown",
       "how": "Framing, transition & pacing execution",
       "why": "Editorial reason this serves retention & emotion"
@@ -478,9 +494,10 @@ async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userP
 }
 
 /**
- * Full 2-Pass AI Creative Director Pipeline
+ * STAGE 1 (Approval Gate): Analyze complete podcast & select 6 diverse candidate clips ONLY.
+ * Does NOT generate storyboards or render yet — awaits user clip selection in Step 3!
  */
-export async function analyzePodcastForViralReels({
+export async function analyzePodcastClipsOnly({
   segments,
   provider,
   apiKey,
@@ -498,25 +515,36 @@ export async function analyzePodcastForViralReels({
     throw new Error('Cloud AI provider (Groq / Gemini / Claude) is required for authentic creative analysis. Configure an API key or Vercel env.');
   }
 
+  const langHint =
+    captionLanguage === 'roman'
+      ? 'OUTPUT LANGUAGE STYLE: Format previewTranscript and titles in clean natural ROMAN URDU (preserving English words in English — NEVER use Devanagari Hindi script!).'
+      : captionLanguage === 'hinglish'
+      ? 'OUTPUT LANGUAGE STYLE: Format previewTranscript in natural HINGLISH (Latin script + English — NEVER Devanagari!).'
+      : captionLanguage === 'urdu'
+      ? 'OUTPUT LANGUAGE STYLE: Preserve Urdu script cleanly without converting to Hindi Devanagari.'
+      : captionLanguage === 'hindi'
+      ? 'OUTPUT LANGUAGE STYLE: Preserve Hindi Devanagari cleanly.'
+      : 'OUTPUT LANGUAGE STYLE: Preserve English cleanly.';
+
   const fullLinesText = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.speaker ? `[${s.speaker}] ` : ''}${s.text}`).join('\n');
   const tokenLimit = provider === 'groq' ? 3200 : 28000;
   let pass1;
   let candidates = [];
 
   if (estimateTokens(fullLinesText) <= tokenLimit) {
-    onProgress(20, `Pass 1/2: Analyzing complete podcast transcript (${provider.toUpperCase()})...`);
+    onProgress(20, `Scanning complete podcast for 6 standout moments (${provider.toUpperCase()})...`);
     pass1 = await callLlmJson({
       provider,
       apiKey,
       useVercelApi,
-      systemPrompt: PASS1_CURATION_PROMPT,
+      systemPrompt: `${PASS1_CURATION_PROMPT}\n\n${langHint}`,
       userPrompt: `COMPLETE PODCAST TRANSCRIPT:\n${fullLinesText}`,
       onWait: (m) => onProgress(22, m),
     });
   } else {
-    // Hierarchical Map-Reduce scan across the entire 1-3 hour episode so we never exceed Groq's 8,000 TPM limit
     const acts = buildEpisodeActs(segments, durationSec, 3, 2000);
     const mapPrompt = `You are a Podcast Clip Scout analyzing ONE chronological section (Act) of a long podcast.
+${langHint}
 Select the BEST 3 distinct complete mini-story moments (20 to 32 seconds long) in this Act with strong curiosity hooks, humor, emotional storytelling, problem-solving, or surprising insights. Never invent timestamps outside the lines shown.
 Return STRICT JSON:
 {
@@ -527,9 +555,10 @@ Return STRICT JSON:
       "endSec": 446.0,
       "title": "4-6 word title",
       "mainHook": "short punchy hook",
+      "mainSpeaker": "Speaker A | Speaker B | Both",
       "category": "Problem Solver | Contrarian Truth | Unexpected Reveal | Humor / Story | Emotional Insight | Actionable Blueprint",
       "whySelected": "1-sentence reason",
-      "snippet": "brief 1-sentence summary of the spoken arc"
+      "snippet": "exact spoken quote formatted in requested language style"
     }
   ]
 }`;
@@ -538,8 +567,8 @@ Return STRICT JSON:
     for (let ai = 0; ai < acts.length; ai++) {
       const act = acts[ai];
       onProgress(
-        10 + Math.round((ai / acts.length) * 28),
-        `Pass 1A: Scanning podcast Act ${act.actIndex}/${act.actTotal} (${formatTimecode(act.startSec)}–${formatTimecode(act.endSec)})...`
+        10 + Math.round((ai / acts.length) * 45),
+        `Scanning full episode Act ${act.actIndex}/${act.actTotal} (${formatTimecode(act.startSec)}–${formatTimecode(act.endSec)})...`
       );
       try {
         const mapRes = await callLlmJson({
@@ -549,7 +578,7 @@ Return STRICT JSON:
           modelHint: ai,
           systemPrompt: mapPrompt,
           userPrompt: `ACT ${act.actIndex}/${act.actTotal}:\n${act.transcript}`,
-          onWait: (m) => onProgress(15 + Math.round((ai / acts.length) * 25), m),
+          onWait: (m) => onProgress(15 + Math.round((ai / acts.length) * 40), m),
         });
         const list =
           (Array.isArray(mapRes?.candidates) && mapRes.candidates) ||
@@ -565,10 +594,7 @@ Return STRICT JSON:
     }
 
     if (!candidates.length) {
-      if (lastMapError) {
-        throw new Error(`Could not extract candidate highlights (${lastMapError}). Please retry.`);
-      }
-      // Fallback: distribute 6 evenly spaced 25s slices across the transcript so Stage 1B can refine them
+      if (lastMapError) throw new Error(`Could not extract candidate highlights (${lastMapError}). Please retry.`);
       for (let k = 0; k < 6; k++) {
         const seg = segments[Math.min(segments.length - 1, Math.floor((k / 6) * segments.length))];
         if (seg) {
@@ -577,6 +603,7 @@ Return STRICT JSON:
             endSec: Math.min(durationSec || seg.start + 26, seg.start + 26),
             title: `Key Moment #${k + 1}`,
             mainHook: seg.text.slice(0, 60),
+            mainSpeaker: seg.speaker === 'guest-right' ? 'Speaker B' : 'Speaker A',
             category: 'Storytelling',
             whySelected: 'Selected highlight window from episode timeline',
             snippet: seg.text,
@@ -591,15 +618,15 @@ Return STRICT JSON:
       keptCandidates.push(c);
     }
 
-    onProgress(40, `Pass 1B: Curating best 6 diverse reels from ${keptCandidates.length} episode candidates...`);
+    onProgress(65, `Curating 6 diverse recommended clips from ${keptCandidates.length} episode candidates...`);
     pass1 = await callLlmJson({
       provider,
       apiKey,
       useVercelApi,
       modelHint: 0,
-      systemPrompt: PASS1_CURATION_PROMPT,
+      systemPrompt: `${PASS1_CURATION_PROMPT}\n\n${langHint}`,
       userPrompt: `SHORTLISTED EPISODE CANDIDATES ACROSS THE FULL PODCAST:\n${JSON.stringify(keptCandidates)}`,
-      onWait: (m) => onProgress(42, m),
+      onWait: (m) => onProgress(68, m),
     });
   }
 
@@ -624,15 +651,51 @@ Return STRICT JSON:
   if (curatedReels.length === 0) {
     throw new Error('AI returned zero valid moments from the transcript.');
   }
-  const baseReels = hydrateReelsWithWords(curatedReels.slice(0, 6), segments, creativePrefs);
 
-  onProgress(50, 'Pass 2/2: Creative Director planning unique storyboards, speaker turns, B-roll & SFX...');
+  const baseReels = hydrateReelsWithWords(curatedReels.slice(0, 6), segments, creativePrefs).map((r, i) => ({
+    ...r,
+    mainSpeaker: curatedReels[i]?.mainSpeaker || 'Auto Detected',
+    previewTranscript: curatedReels[i]?.previewTranscript || curatedReels[i]?.snippet || r.originalTranscript,
+    selected: false, // Step 3 approval: user manually checks 1, multiple, or all 6!
+    storyboardGenerated: false,
+    storyboardApproved: false,
+  }));
+
+  onProgress(100, `${baseReels.length} clip candidates ready for preview & selection!`);
+  return {
+    podcastTone: pass1?.podcastTone || {
+      tone: 'Conversational Podcast',
+      pacing: 'Active Single-Speaker Cuts',
+      detectedLanguage: captionLanguage,
+      summary: `${baseReels.length} candidate mini-stories extracted across the full episode.`,
+    },
+    reels: baseReels,
+  };
+}
+
+/**
+ * STAGE 2 (Runs ONLY after user selects clips in Step 3):
+ * Generates full content-driven scene-by-scene Storyboards + language-preserved word timings for selected clips.
+ */
+export async function generateStoryboardsForSelectedClips({
+  reels = [],
+  provider,
+  apiKey,
+  useVercelApi,
+  captionLanguage = 'roman',
+  creativePrefs = loadCreativePreferences(),
+  onProgress = () => {},
+}) {
+  if (!reels.length) throw new Error('Select at least one clip before generating storyboards.');
+  onProgress(10, `Creative Director storyboarding ${reels.length} selected clip(s)...`);
+
   let directedCount = 0;
   let nextReelIdx = 0;
+
   const runDirectorWorker = async () => {
-    while (nextReelIdx < baseReels.length) {
+    while (nextReelIdx < reels.length) {
       const idx = nextReelIdx++;
-      const reel = baseReels[idx];
+      const reel = reels[idx];
       if (!reel.words || reel.words.length === 0) {
         directedCount++;
         continue;
@@ -647,13 +710,14 @@ Return STRICT JSON:
           useVercelApi,
           modelHint: idx,
           systemPrompt: pass2Prompt,
-          userPrompt: `CLIP TITLE: ${reel.title}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
-          onWait: (m) => onProgress(50 + Math.round((directedCount / baseReels.length) * 45), m),
+          userPrompt: `CLIP TITLE: ${reel.title}\nSPEAKER PROFILE: ${reel.speakerProfile?.note || 'Auto audiovisual match'}\nCONTEXT: ${reel.contextSummary}\nDURATION: ${reel.duration.toFixed(2)}s\nINDEXED WORD TIMELINE:\n${indexedScript}`,
+          onWait: (m) => onProgress(15 + Math.round((directedCount / reels.length) * 80), m),
         });
 
         if (Array.isArray(directed.normalizedWords) && directed.normalizedWords.length > 0) {
           const map = new Map(directed.normalizedWords.map((nw) => [Number(nw.i), String(nw.w || '').trim()]));
           reel.words = reel.words.map((orig, wi) => ({ ...orig, word: map.get(wi) || orig.word }));
+          reel.originalTranscript = reel.words.map((w) => w.word).join(' ');
         }
 
         if (Array.isArray(directed.emphasisWords) && directed.emphasisWords.length > 0) {
@@ -668,11 +732,14 @@ Return STRICT JSON:
             visualMode: VISUAL_MODES.some((v) => v.id === s.visualMode) ? s.visualMode : 'speaker-only',
             speakerFocus: s.speakerFocus || 'auto',
             cropTightness: s.cropTightness || 'medium',
+            cameraMovement: s.cameraMovement || 'slow-push-in',
             transition: s.transition || 'hard-cut',
             sfx: s.sfx || 'none',
             brollQuery: s.brollQuery || '',
-            displayKeyword: s.displayKeyword || '',
-            bullets: Array.isArray(s.bullets) ? s.bullets : [],
+            displayKeyword: s.displayKeyword || s.graphicData?.keyword || '',
+            dialogue: s.dialogue || '',
+            graphicData: s.graphicData || {},
+            bullets: Array.isArray(s.graphicData?.bullets) ? s.graphicData.bullets : (Array.isArray(s.bullets) ? s.bullets : []),
           }));
         }
 
@@ -684,28 +751,35 @@ Return STRICT JSON:
       } catch (err) {
         console.warn(`Pass 2 Director fallback on clip ${idx + 1}:`, err);
       } finally {
+        reel.storyboardGenerated = true;
+        reel._originalSnapshot = JSON.stringify(reel);
         directedCount++;
-        onProgress(50 + Math.round((directedCount / baseReels.length) * 45), `Directed clip ${directedCount}/${baseReels.length}...`);
+        onProgress(15 + Math.round((directedCount / reels.length) * 85), `Storyboard ready for clip ${directedCount}/${reels.length}...`);
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(3, baseReels.length) }, () => runDirectorWorker()));
 
-  // Save clean snapshot for Reset button
-  baseReels.forEach((r) => {
-    r._originalSnapshot = JSON.stringify(r);
+  await Promise.all(Array.from({ length: Math.min(3, reels.length) }, () => runDirectorWorker()));
+  onProgress(100, `Detailed storyboards generated for ${reels.length} selected clip(s)!`);
+  return reels;
+}
+
+/**
+ * Full 2-Pass Pipeline wrapper (convenience for headless E2E & direct callers)
+ */
+export async function analyzePodcastForViralReels(opts) {
+  const stage1 = await analyzePodcastClipsOnly(opts);
+  stage1.reels.forEach((r) => (r.selected = true));
+  await generateStoryboardsForSelectedClips({
+    reels: stage1.reels,
+    provider: opts.provider,
+    apiKey: opts.apiKey,
+    useVercelApi: opts.useVercelApi,
+    captionLanguage: opts.captionLanguage,
+    creativePrefs: opts.creativePrefs,
+    onProgress: (p, m) => opts.onProgress && opts.onProgress(50 + Math.round(p * 0.5), m),
   });
-
-  onProgress(100, `Complete! ${baseReels.length} uniquely directed reels ready.`);
-  return {
-    podcastTone: pass1.podcastTone || {
-      tone: 'Conversational Podcast',
-      pacing: 'Active Single-Speaker Cuts',
-      detectedLanguage: captionLanguage,
-      summary: '6 complete mini-stories extracted across the full episode.',
-    },
-    reels: baseReels,
-  };
+  return stage1;
 }
 
 /**
@@ -859,14 +933,10 @@ export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreat
 
 export function buildEditorialStoryboard(duration, hookText, category, variantIdx = 0, prefs = loadCreativePreferences()) {
   const b1 = Number(Math.min(4.0, duration * 0.16).toFixed(1));
-  const b2 = Number((duration * 0.44).toFixed(1));
-  const b3 = Number((duration * 0.74).toFixed(1));
+  const b2 = Number((duration * 0.48).toFixed(1));
+  const b3 = Number((duration * 0.76).toFixed(1));
   const end = Number(duration.toFixed(1));
-
-  const useMinimalGraphics = prefs.motionRestraint === 'minimal';
-  const midMode = useMinimalGraphics
-    ? 'speaker-only'
-    : ['cinema-quote-card', 'broll-cutaway', 'kinetic-data-arc', 'speaker-takeaway', 'speaker-only'][variantIdx % 5];
+  const kw = (hookText || '').split(/\s+/).slice(0, 3).join(' ') || 'Key Shift';
 
   return [
     {
@@ -874,48 +944,51 @@ export function buildEditorialStoryboard(duration, hookText, category, variantId
       startOffset: 0,
       endOffset: b1,
       visualMode: 'speaker-only',
-      speakerFocus: 'host-left',
+      speakerFocus: 'auto',
       cropTightness: 'tight',
+      cameraMovement: 'subtle-punch-in',
       transition: 'hard-cut',
       sfx: 'subtle-whoosh',
       brollQuery: '',
-      displayKeyword: '',
-      bullets: [],
-      what: 'Tight single-speaker close-up on the opening claim',
-      how: 'Centers active speaker immediately with clean lower-third subtitles',
-      why: 'Creates instant eye-contact and curiosity without graphic spam',
+      displayKeyword: kw,
+      graphicData: {},
+      what: 'Tight single-speaker center framing on the opening hook',
+      how: 'Centers active speaker cleanly with lower-third animated captions',
+      why: 'Creates immediate human eye-contact and curiosity gap',
     },
     {
-      label: 'CONTEXT',
+      label: 'EXPLANATION',
       startOffset: b1,
       endOffset: b2,
-      visualMode: prefs.brollDensity === 'minimal' ? 'speaker-only' : 'broll-cutaway',
-      speakerFocus: 'guest-right',
-      cropTightness: 'medium',
-      transition: 'whip-pan',
-      sfx: 'camera-shutter',
-      brollQuery: 'focused entrepreneur workspace cinematic',
-      displayKeyword: 'Context',
-      bullets: [],
-      what: 'Supports spoken context with brief B-roll or speaker switch',
-      how: 'Short visual cutaway before returning to the speaker',
-      why: 'Maintains visual pacing past the 4-second retention drop',
-    },
-    {
-      label: 'CORE INSIGHT',
-      startOffset: b2,
-      endOffset: b3,
-      visualMode: midMode,
+      visualMode: 'speaker-only',
       speakerFocus: 'auto',
       cropTightness: 'medium',
-      transition: 'smooth-zoom',
+      cameraMovement: 'smooth-pan',
+      transition: 'smooth-pan',
+      sfx: 'none',
+      brollQuery: '',
+      displayKeyword: '',
+      graphicData: {},
+      what: 'Tracks active speaker turns naturally across conversational setup',
+      how: 'Audiovisual framing follows whoever is currently speaking',
+      why: 'Maintains authentic multi-camera podcast rhythm',
+    },
+    {
+      label: 'KEY POINT',
+      startOffset: b2,
+      endOffset: b3,
+      visualMode: prefs.motionRestraint === 'minimal' ? 'speaker-only' : 'kinetic-callout',
+      speakerFocus: 'auto',
+      cropTightness: 'medium',
+      cameraMovement: 'slow-push-in',
+      transition: 'hard-cut',
       sfx: 'soft-pop',
-      brollQuery: 'city skyline night lights',
-      displayKeyword: hookText.split(/\s+/).slice(0, 2).join(' ') || 'Key Shift',
-      bullets: ['Identify root cause', 'Remove distraction', 'Execute consistently'],
-      what: 'Highlights the central turning point of the clip',
-      how: 'Restrained visual beat reinforcing the key phrase',
-      why: 'Helps viewers remember and share the core lesson',
+      brollQuery: '',
+      displayKeyword: kw,
+      graphicData: { keyword: kw, label: category || 'Key Insight' },
+      what: 'Highlights the central insight with a non-blocking editorial callout',
+      how: 'Upper-safe keyword callout preserves speaker visibility',
+      why: 'Reinforces viewer comprehension at the emotional peak',
     },
     {
       label: 'PAYOFF',
@@ -924,14 +997,15 @@ export function buildEditorialStoryboard(duration, hookText, category, variantId
       visualMode: 'speaker-only',
       speakerFocus: 'auto',
       cropTightness: 'tight',
+      cameraMovement: 'subtle-punch-in',
       transition: 'hard-cut',
       sfx: 'impact-hit',
       brollQuery: '',
       displayKeyword: '',
-      bullets: [],
-      what: 'Returns to tight active-speaker close-up for conclusion',
-      how: 'Subtle punch-in + soft bass impact on the closing sentence',
-      why: 'Delivers human emotional closure and encourages replays',
+      graphicData: {},
+      what: 'Returns to tight active-speaker close-up for the closing payoff',
+      how: 'Lets final spoken thought finish cleanly without cutting off',
+      why: 'Delivers human closure and replay motivation',
     },
   ];
 }
