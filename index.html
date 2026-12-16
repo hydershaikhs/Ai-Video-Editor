@@ -102,7 +102,7 @@
       <section id="view-dashboard" class="view-page max-w-4xl mx-auto space-y-8 py-4">
         <div class="text-center space-y-2">
           <h2 class="text-2xl font-semibold tracking-tight text-white">What would you like to create today?</h2>
-          <p class="text-xs text-zinc-400">Upload a 1–3 hour podcast to generate 5 edited 9:16 MP4 reels with active-speaker centering and word-level subtitles.</p>
+          <p class="text-xs text-zinc-400">Upload a 1–3 hour landscape podcast, preview 6 selected clips, approve detailed storyboards, and export 9:16 active-speaker reels.</p>
         </div>
 
         <!-- Claude-inspired Clean Upload Box -->
@@ -136,28 +136,30 @@
 
       <!-- 2. NEW PROJECT 5-STEP WIZARD -->
       <section id="view-wizard" class="view-page hidden max-w-4xl mx-auto space-y-6">
-        <div class="grid grid-cols-5 gap-2 text-[11px] font-medium">
+          <div class="grid grid-cols-5 gap-2 text-[11px] font-medium">
           <div id="wizStep1" class="step-pill active rounded-lg px-3 py-2 text-center">1. Upload</div>
           <div id="wizStep2" class="step-pill rounded-lg px-3 py-2 text-center">2. Analyze</div>
-          <div id="wizStep3" class="step-pill rounded-lg px-3 py-2 text-center">3. Select Clips</div>
-          <div id="wizStep4" class="step-pill rounded-lg px-3 py-2 text-center">4. Style</div>
-          <div id="wizStep5" class="step-pill rounded-lg px-3 py-2 text-center">5. Generate</div>
+          <div id="wizStep3" class="step-pill rounded-lg px-3 py-2 text-center">3. Select 6 Clips</div>
+          <div id="wizStep4" class="step-pill rounded-lg px-3 py-2 text-center">4. Storyboard</div>
+          <div id="wizStep5" class="step-pill rounded-lg px-3 py-2 text-center">5. Studio</div>
         </div>
 
         <div id="wizPanel1" class="surface-card rounded-xl p-6 space-y-4">
-          <h3 class="text-base font-semibold text-white">Step 1 — Upload Podcast Source</h3>
-          <p class="text-xs text-zinc-400">Choose your podcast video/audio file and target subtitle language before transcription begins.</p>
+          <h3 class="text-base font-semibold text-white">Step 1 — Upload Podcast Source &amp; Language Style</h3>
+          <p class="text-xs text-zinc-400">Choose your 16:9 landscape podcast file and how captions should preserve your spoken language.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="text-xs text-zinc-300 block mb-1">Project Title</label>
               <input id="wizTitleInput" type="text" placeholder="e.g. Episode 142 — Founder Insights" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-blue-500" />
             </div>
             <div>
-              <label class="text-xs text-zinc-300 block mb-1">Podcast Language &amp; Captions</label>
+              <label class="text-xs text-zinc-300 block mb-1">Spoken Language &amp; Subtitle Script</label>
               <select id="wizLangSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white outline-none">
-                <option value="roman">Roman Urdu / Hinglish</option>
+                <option value="roman">Roman Urdu (Latin — Keeps English intact)</option>
+                <option value="hinglish">Hinglish (Mixed Hindi + English Latin)</option>
                 <option value="english">English</option>
                 <option value="hindi">Hindi (Devanagari)</option>
+                <option value="urdu">Urdu (Perso-Arabic Script)</option>
               </select>
             </div>
           </div>
@@ -167,12 +169,12 @@
             <span id="wizSelectedFileLabel" class="text-xs text-zinc-400 self-center">No file selected</span>
           </div>
           <div class="flex justify-end pt-3 border-t border-white/10">
-            <button id="wizStartAnalyzeBtn" class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold disabled:opacity-40" disabled>Continue to Analysis →</button>
+            <button id="wizStartAnalyzeBtn" class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold disabled:opacity-40" disabled>Continue to Full Analysis →</button>
           </div>
         </div>
 
         <div id="wizPanel2" class="hidden surface-card rounded-xl p-6 space-y-4">
-          <h3 class="text-base font-semibold text-white">Step 2 — Transcribe &amp; Analyze Complete Podcast</h3>
+          <h3 class="text-base font-semibold text-white">Step 2 — Transcribe, Diarize &amp; Calibrate Speakers</h3>
           <p id="wizAnalyzeLog" class="text-xs text-sky-300 font-mono">Waiting to start...</p>
           <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
             <div id="wizAnalyzeFill" class="h-full bg-blue-500 transition-all duration-200" style="width: 0%"></div>
@@ -185,20 +187,33 @@
         </div>
 
         <div id="wizPanel3" class="hidden surface-card rounded-xl p-6 space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-base font-semibold text-white">Step 3 — Review 6 Selected Clips</h3>
-            <button id="wizToStyleBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Choose Editing Styles →</button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-semibold text-white">Step 3 — 6 Recommended Clips (Preview &amp; Approve)</h3>
+              <p class="text-[11px] text-zinc-400">Preview real podcast footage below and check which clips to storyboard.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="wizSelectAllBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200">Select All 6</button>
+              <span id="wizSelectedCount" class="text-xs font-mono text-sky-300">0 selected</span>
+              <button id="wizToStyleBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Continue to Storyboard →</button>
+            </div>
           </div>
-          <div id="wizClipsList" class="space-y-3"></div>
+          <div id="wizClipsList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         </div>
 
         <div id="wizPanel4" class="hidden surface-card rounded-xl p-6 space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-base font-semibold text-white">Step 4 — Creative Editing Approach</h3>
-            <button id="wizFinishGenerateBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Open Clips &amp; Editor →</button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-semibold text-white">Step 4 — Storyboard Review &amp; Approval (Before Rendering)</h3>
+              <p id="wizStoryboardStatus" class="text-[11px] text-sky-300">Edit dialogue, framing, B-roll, motion graphics, transitions, and SFX before approving.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="wizBackToClipsBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200">← Back to Clips</button>
+              <button id="wizFinishGenerateBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Approve Storyboard &amp; Open Studio →</button>
+            </div>
           </div>
-          <p class="text-xs text-zinc-400">The AI Director assigns distinct editing personalities per clip. You can keep AI choices or override globally below:</p>
-          <div id="wizStyleCards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+          <div id="wizStyleCards" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"></div>
+          <div id="wizStoryboardCards" class="space-y-4"></div>
         </div>
       </section>
 
@@ -347,20 +362,62 @@
 
               <!-- Speaker Framing -->
               <div class="surface-elevated rounded-lg p-2.5 space-y-1.5">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-1">
                   <span class="text-[11px] font-semibold text-zinc-200">Speaker Tracking &amp; Crop</span>
-                  <button id="edAutoFacesBtn" class="text-[10px] px-2 py-0.5 rounded bg-blue-600/25 text-sky-300">Auto-Detect Faces</button>
+                  <div class="flex gap-1">
+                    <button id="edAutoFacesBtn" class="text-[10px] px-2 py-0.5 rounded bg-blue-600/25 text-sky-300">Auto Match</button>
+                    <button id="edSwapFacesBtn" class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-200">Swap L/R</button>
+                  </div>
                 </div>
-                <div class="flex justify-between text-[11px]"><span>Host (Left):</span><span id="edHostPanLbl" class="font-mono text-sky-300">-56%</span></div>
-                <input id="edHostPanInput" type="range" min="-100" max="0" value="-56" class="w-full" />
-                <div class="flex justify-between text-[11px]"><span>Guest (Right):</span><span id="edGuestPanLbl" class="font-mono text-sky-300">+56%</span></div>
-                <input id="edGuestPanInput" type="range" min="0" max="100" value="56" class="w-full" />
+                <div id="edSpeakerConfNote" class="text-[10px] text-zinc-400">Auto-detect faces or adjust Speaker A/B anchors.</div>
+                <div class="flex justify-between text-[11px]"><span>Speaker A:</span><span id="edHostPanLbl" class="font-mono text-sky-300">-56%</span></div>
+                <input id="edHostPanInput" type="range" min="-100" max="100" value="-56" class="w-full" />
+                <div class="flex justify-between text-[11px]"><span>Speaker B:</span><span id="edGuestPanLbl" class="font-mono text-sky-300">+56%</span></div>
+                <input id="edGuestPanInput" type="range" min="-100" max="100" value="56" class="w-full" />
               </div>
 
-              <!-- Typography -->
+              <!-- Typography & Subtitles -->
               <div class="surface-elevated rounded-lg p-2.5 space-y-2">
                 <span class="text-[11px] font-semibold text-zinc-200 block">Typography &amp; Subtitles</span>
                 <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Style Preset</label>
+                    <select id="edSubStyleSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white outline-none">
+                      <option value="editorial-pop">Editorial Pop</option>
+                      <option value="minimal-gradient">Minimal Gradient</option>
+                      <option value="kinetic-highlight">Kinetic Highlight</option>
+                      <option value="clean-boxless">Clean Boxless</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Position</label>
+                    <select id="edSubPosSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white outline-none">
+                      <option value="lower-safe">Lower Safe (76%)</option>
+                      <option value="mid-safe">Middle Safe (63%)</option>
+                      <option value="top-safe">Top Safe (19%)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Animation</label>
+                    <select id="edSubAnimSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white outline-none">
+                      <option value="pop">Pop Spring</option>
+                      <option value="slide">Slide Rise</option>
+                      <option value="glow">Glow Emphasis</option>
+                      <option value="none">None</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Background</label>
+                    <select id="edSubBgSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white outline-none">
+                      <option value="shadow">Clean Shadow</option>
+                      <option value="pill">Dark Pill</option>
+                      <option value="none">None</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
                   <div>
                     <label class="text-[10px] text-zinc-400 block mb-0.5">Font</label>
                     <select id="edFontSelect" class="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white outline-none">
@@ -370,12 +427,16 @@
                     </select>
                   </div>
                   <div>
-                    <label class="text-[10px] text-zinc-400 block mb-0.5">Highlight Color</label>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Main Text</label>
+                    <input id="edSubMainColor" type="color" value="#F8FAFC" class="w-full h-7 bg-zinc-950 border border-zinc-800 rounded p-0.5" />
+                  </div>
+                  <div>
+                    <label class="text-[10px] text-zinc-400 block mb-0.5">Highlight</label>
                     <input id="edHighlightColor" type="color" value="#38BDF8" class="w-full h-7 bg-zinc-950 border border-zinc-800 rounded p-0.5" />
                   </div>
                 </div>
-                <div class="flex justify-between text-[11px]"><span>Font Size</span><span id="edFontSizeLbl" class="font-mono">60px</span></div>
-                <input id="edFontSizeInput" type="range" min="44" max="80" value="60" class="w-full" />
+                <div class="flex justify-between text-[11px]"><span>Font Size</span><span id="edFontSizeLbl" class="font-mono">58px</span></div>
+                <input id="edFontSizeInput" type="range" min="44" max="80" value="58" class="w-full" />
               </div>
 
               <!-- Color Adjustments -->
@@ -474,9 +535,11 @@
             <div>
               <label class="text-zinc-400 block mb-1">Default Podcast Language</label>
               <select id="setDefaultLang" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-white">
-                <option value="roman">Roman Urdu / Hinglish</option>
+                <option value="roman">Roman Urdu (Latin)</option>
+                <option value="hinglish">Hinglish (Latin)</option>
                 <option value="english">English</option>
                 <option value="hindi">Hindi (Devanagari)</option>
+                <option value="urdu">Urdu (Perso-Arabic)</option>
               </select>
             </div>
           </div>
