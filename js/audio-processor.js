@@ -109,15 +109,16 @@ export async function getFFmpegInstance(onLog = () => {}) {
 
 /**
  * Extract lightweight 16kHz speech chunks without ever sending multi-GB video to Vercel.
- * - Direct browser Groq key: uses 10-minute chunks (~19.2 MB WAV, < 25 MB Groq limit) to minimize RPM!
- * - Vercel /api/transcribe proxy: uses 115s WAV (~3.68 MB) or 10-min 48kbps MP3 (~3.6 MB) (< 4.5 MB Vercel limit).
+ * - Direct browser Groq key: uses 45-min 24kbps MP3 chunks (~8.1 MB, < 25 MB Groq limit) -> 1-hr podcast = 2 chunks!
+ * - Vercel /api/transcribe proxy: uses 22-min 24kbps MP3 chunks (~3.9 MB, < 4.5 MB Vercel limit) -> 1-hr podcast = 3 chunks!
  */
 export async function extractAudioChunks(file, durationSec, onProgress = () => {}, options = {}) {
-  const MAX_DIRECT_DECODE_BYTES = 220 * 1024 * 1024;
+  const MAX_DIRECT_DECODE_BYTES = 120 * 1024 * 1024;
   const useVercelProxy = Boolean(options.useVercelProxy);
-  const CHUNK_SECONDS = useVercelProxy ? 115 : 580; // ~9.6 min (~18.5 MB WAV) when direct to Groq!
+  const CHUNK_SECONDS = useVercelProxy ? 115 : 580;
+  const isLongPodcast = durationSec && durationSec > 900;
 
-  if (file.size <= MAX_DIRECT_DECODE_BYTES) {
+  if (file.size <= MAX_DIRECT_DECODE_BYTES && !isLongPodcast) {
     try {
       onProgress(10, 'Decoding audio track in browser...');
       const arrayBuf = await file.arrayBuffer();
@@ -169,8 +170,13 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
   await ffmpeg.mount('WORKERFS', { files: [file] }, '/input');
 
   try {
-    onProgress(35, 'Extracting compact 48kbps MP3 speech chunks (~10 min each)...');
-    const MP3_CHUNK_SEC = 580; // ~3.48 MB MP3 per 9.6 min (safe <4.5MB Vercel & <25MB Groq)
+    const MP3_CHUNK_SEC = options.singleAudio ? 14400 : (useVercelProxy ? 1320 : 2700);
+    onProgress(
+      35,
+      options.singleAudio
+        ? 'Extracting fast 24kbps speech track for 1-shot transcription...'
+        : `Extracting compact 24kbps MP3 chunks (~${Math.round(MP3_CHUNK_SEC / 60)} min each)...`
+    );
     await ffmpeg.exec([
       '-i', `/input/${file.name}`,
       '-vn',
@@ -179,7 +185,7 @@ export async function extractAudioChunks(file, durationSec, onProgress = () => {
       '-f', 'segment',
       '-segment_time', String(MP3_CHUNK_SEC),
       '-c:a', 'libmp3lame',
-      '-b:a', '48k',
+      '-b:a', '24k',
       'out_%03d.mp3',
     ]);
 
