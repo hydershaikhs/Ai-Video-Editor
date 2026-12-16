@@ -1,10 +1,12 @@
 /**
- * Cinema-Grade 9:16 Podcast Renderer
- * Supports 4 Distinct Framing Layouts for 16:9 Two-Person Podcasts:
- * 1. `active-speaker`: Auto-zooms & centers whoever is talking (Left Host <-> Right Guest)
- * 2. `dual-split`: Pinterest Stacked Top (Host) / Bottom (Guest) with seam captions
- * 3. `pip-reaction`: Full 9:16 Active Speaker + Corner Reaction PiP Bubble
- * 4. `cinema-matte`: 16:9 DOAC Widescreen Letterbox on Obsidian Matte
+ * Cinema-Grade Single-Speaker & After-Effects Editorial Renderer
+ * Inspired directly by @yoons.work & @kreatize_ podcast edits:
+ * - Strict Single-Speaker 9:16 Centering (medium chest-up <-> tight close-up)
+ * - Script-timed Pexels B-Roll Cutaways
+ * - iOS Photos Viewer Wrapper + Serif Keyword Accent
+ * - AE Kinetic Metaphor Path / Dotted-Grid + Masked Speaker Bullets
+ * - Clean Mixed-Font Word-by-Word Subtitles with Important Word Highlights
+ * - Zero Watermark, Zero Logo, Zero AI Clutter
  */
 
 export class ReelCanvasRenderer {
@@ -29,6 +31,7 @@ export class ReelCanvasRenderer {
     clipTimeSec,
     videoEl = null,
     isAudioOnly = true,
+    brollAsset = null,
     settings = {},
     activePanX = 0,
     activeSide = 'left',
@@ -40,13 +43,10 @@ export class ReelCanvasRenderer {
     const scale = W / 1080;
 
     const {
-      cropMode = reel.cropMode || 'active-speaker',
-      captionStyle = reel.captionStyle || 'editorial-blue',
-      hookStyle = reel.hookStyle || 'editorial-glass',
       accentColor = reel.accentColor || '#3B82F6',
-      fontSize = 62,
+      highlightColor = reel.highlightColor || '#38BDF8',
+      fontSize = 60,
       enableZoom = true,
-      enableGraphics = true,
       enableProgressBar = true,
       hostLeftPan = reel.hostLeftPan ?? -56,
       guestRightPan = reel.guestRightPan ?? 56,
@@ -56,76 +56,83 @@ export class ReelCanvasRenderer {
     const sceneDur = activeScene ? Math.max(0.2, activeScene.endOffset - activeScene.startOffset) : 1;
     const sceneElapsed = activeScene ? Math.max(0, clipTimeSec - activeScene.startOffset) : 0;
     const sceneProgress = Math.min(1, sceneElapsed / sceneDur);
+    const visualMode = activeScene?.visualMode || 'speaker-only';
 
-    // Subtle editorial camera push-in / punch-in
-    let camZoom = 1.0;
-    if (enableZoom && activeScene) {
-      if (activeScene.cameraMotion === 'punch-in') {
-        const ease = 1 - Math.pow(1 - Math.min(1, sceneProgress * 2.5), 3);
-        camZoom = 1.0 + 0.08 * ease;
-      } else if (activeScene.cameraMotion === 'slow-zoom') {
-        camZoom = 1.0 + 0.05 * sceneProgress;
-      }
+    // Zoom: medium (1.02) vs tight close-up (1.16) + gentle push-in
+    let baseZoom = activeScene?.cropTightness === 'tight' ? 1.15 : 1.02;
+    if (enableZoom) {
+      baseZoom += 0.05 * sceneProgress;
     }
 
     ctx.save();
     ctx.clearRect(0, 0, W, H);
 
     const hasVideoFrame = videoEl && !isAudioOnly && videoEl.readyState >= 2 && videoEl.videoWidth > 0;
-    if (hasVideoFrame) {
-      this.drawVideoLayout(ctx, videoEl, W, H, cropMode, camZoom, activePanX, hostLeftPan, guestRightPan, activeSide, accentColor, scale);
+
+    // 1. Render Beat Visual Mode
+    if (visualMode === 'broll-cutaway') {
+      this.drawBRollCutaway(ctx, W, H, brollAsset, sceneProgress, clipTimeSec, accentColor, activeScene?.brollQuery, scale);
+    } else if (visualMode === 'ios-viewer') {
+      this.drawIosViewerFrame(ctx, W, H, videoEl, hasVideoFrame, brollAsset, activePanX, activeSide, baseZoom, activeScene, clipTimeSec, accentColor, scale);
+    } else if (visualMode === 'ae-metaphor') {
+      this.drawAeMetaphorScene(ctx, W, H, sceneProgress, sceneElapsed, activeScene, accentColor, highlightColor, scale);
+    } else if (visualMode === 'speaker-bullets') {
+      this.drawMaskedSpeakerBullets(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, baseZoom, sceneProgress, activeScene, accentColor, highlightColor, scale);
     } else {
-      this.drawDemoTwoSpeakerStage(ctx, W, H, clipTimeSec, cropMode, camZoom, activePanX, activeSide, accentColor, scale, reel);
-    }
-
-    // Subtle flash-cut transition at beat entry if selected
-    if (activeScene?.transition === 'flash-cut' && sceneElapsed < 0.14) {
-      ctx.fillStyle = `rgba(219, 234, 254, ${(1 - sceneElapsed / 0.14) * 0.35})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    // Contrast gradient for clean readability (skip strong top darken on dual-split so top speaker stays crisp)
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, cropMode === 'dual-split' ? 'rgba(5,7,11,0.22)' : 'rgba(5,7,11,0.50)');
-    grad.addColorStop(0.25, 'rgba(5,7,11,0)');
-    grad.addColorStop(0.7, 'rgba(5,7,11,0.05)');
-    grad.addColorStop(1, cropMode === 'dual-split' ? 'rgba(5,7,11,0.35)' : 'rgba(5,7,11,0.82)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // 6px Sleek Top Progress Hairline
-    if (enableProgressBar) {
-      const pct = Math.min(1, Math.max(0, clipTimeSec / Math.max(1, reel.duration)));
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(0, 0, W, 6 * scale);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(0, 0, W * pct, 6 * scale);
-    }
-
-    // Beat 1: Editorial Hook Opener (first 2.8s, positioned cleanly)
-    if (hookStyle !== 'off' && clipTimeSec <= 3.1) {
-      const hookY = cropMode === 'dual-split' ? 110 * scale : 170 * scale;
-      this.drawEditorialHook(ctx, W, hookY, clipTimeSec, reel.hookOverlay, hookStyle, accentColor, scale);
-    }
-
-    // Restrained Mid-Clip Motion Graphic ONLY on beats with `showGraphic: true`
-    if (
-      enableGraphics &&
-      activeScene &&
-      activeScene.showGraphic &&
-      activeScene.graphicType !== 'hook-headline' &&
-      activeScene.graphicType !== 'none' &&
-      activeScene.graphicText
-    ) {
-      if (sceneElapsed >= 0.1 && sceneElapsed <= 2.9) {
-        const pillY = cropMode === 'dual-split' ? H * 0.415 : H * 0.165;
-        this.drawEditorialCallout(ctx, W, pillY, sceneElapsed, 2.8, activeScene.graphicText, accentColor, scale);
+      // `speaker-only`: Strict Single Active Speaker centered in 9:16
+      if (hasVideoFrame) {
+        this.drawCenteredSpeakerCrop(ctx, videoEl, 0, 0, W, H, baseZoom, activePanX);
+      } else {
+        this.drawDemoSingleSpeaker(ctx, W, H, baseZoom, activePanX, activeSide, clipTimeSec, accentColor, scale, reel);
       }
     }
 
-    // Subtitles: Seam center for Dual Split, Lower-third for single-speaker layouts
-    const captionY = cropMode === 'dual-split' ? H * 0.50 : H * 0.77;
-    this.drawCaptions(ctx, W, captionY, reel.words, clipTimeSec, captionStyle, accentColor, fontSize * scale, scale);
+    // Subtle flash-cut / transition feel on beat entry
+    if (activeScene?.transition === 'flash-cut' && sceneElapsed < 0.12) {
+      ctx.fillStyle = `rgba(224, 242, 254, ${(1 - sceneElapsed / 0.12) * 0.3})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Editorial subtle top & bottom gradient for subtitle legibility (skip heavy darken on white iOS frame)
+    if (visualMode !== 'ios-viewer') {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, 'rgba(5, 7, 11, 0.42)');
+      grad.addColorStop(0.24, 'rgba(5, 7, 11, 0)');
+      grad.addColorStop(0.65, 'rgba(5, 7, 11, 0.08)');
+      grad.addColorStop(1, 'rgba(5, 7, 11, 0.80)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 5px Sleek Top Retention Hairline
+    if (enableProgressBar) {
+      const pct = Math.min(1, Math.max(0, clipTimeSec / Math.max(1, reel.duration)));
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(0, 0, W, 5 * scale);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(0, 0, W * pct, 5 * scale);
+    }
+
+    // Clean Editorial Opener Title (first 2.6s only, never boxy spam)
+    if (clipTimeSec <= 2.8 && reel.hookOverlay && visualMode === 'speaker-only') {
+      this.drawCleanHookOpener(ctx, W, H, clipTimeSec, reel.hookOverlay, accentColor, scale);
+    }
+
+    // Script-Synced Editorial Word-by-Word Subtitles with Important Word Highlights
+    const subY = visualMode === 'ios-viewer' ? H * 0.72 : visualMode === 'speaker-bullets' ? H * 0.84 : H * 0.76;
+    this.drawEditorialSubtitles(
+      ctx,
+      W,
+      subY,
+      reel.words,
+      reel.emphasisWords || [],
+      clipTimeSec,
+      accentColor,
+      highlightColor,
+      fontSize * scale,
+      scale,
+      visualMode === 'ios-viewer'
+    );
 
     if (showSafeZones) {
       this.drawSafeZones(ctx, W, H, scale);
@@ -138,7 +145,7 @@ export class ReelCanvasRenderer {
     return scenes.find((s) => t >= s.startOffset && t <= s.endOffset) || scenes[scenes.length - 1] || null;
   }
 
-  drawCropBox(ctx, video, dx, dy, dw, dh, zoom, panPercent) {
+  drawCenteredSpeakerCrop(ctx, video, dx, dy, dw, dh, zoom, panPercent) {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     const baseScale = Math.max(dw / vw, dh / vh) * zoom;
@@ -149,257 +156,353 @@ export class ReelCanvasRenderer {
     ctx.drawImage(video, dx + (dw - rw) / 2 + shiftX, dy + (dh - rh) / 2, rw, rh);
   }
 
-  drawVideoLayout(ctx, video, W, H, cropMode, zoom, activePanX, hostLeftPan, guestRightPan, activeSide, accentColor, scale) {
-    if (cropMode === 'dual-split') {
-      const halfH = H / 2;
-      // Top Half: Host (Left side of 16:9)
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, W, halfH - 2 * scale);
-      ctx.clip();
-      this.drawCropBox(ctx, video, 0, 0, W, halfH, activeSide === 'left' ? zoom : 1.0, hostLeftPan);
-      ctx.restore();
-
-      // Bottom Half: Guest (Right side of 16:9)
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, halfH + 2 * scale, W, halfH);
-      ctx.clip();
-      this.drawCropBox(ctx, video, 0, halfH, W, halfH, activeSide === 'right' ? zoom : 1.0, guestRightPan);
-      ctx.restore();
-
-      // Crisp Black & Blue center divider
-      ctx.fillStyle = '#05070B';
-      ctx.fillRect(0, halfH - 4 * scale, W, 8 * scale);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(0, halfH - 1 * scale, W, 2 * scale);
-      return;
-    }
-
-    if (cropMode === 'pip-reaction') {
-      // Full 9:16 tracks active speaker
-      this.drawCropBox(ctx, video, 0, 0, W, H, zoom, activePanX);
-
-      // Corner PiP bubble shows the OTHER speaker reacting
-      const otherPan = activePanX <= 0 ? guestRightPan : hostLeftPan;
-      const pipW = 280 * scale;
-      const pipH = 360 * scale;
-      const pipX = W - pipW - 44 * scale;
-      const pipY = 140 * scale;
-
-      ctx.save();
-      ctx.shadowColor = 'rgba(0,0,0,0.65)';
-      ctx.shadowBlur = 24 * scale;
-      this.roundRectPath(ctx, pipX, pipY, pipW, pipH, 26 * scale);
-      ctx.clip();
-      this.drawCropBox(ctx, video, pipX, pipY, pipW, pipH, 1.05, otherPan);
-      ctx.restore();
-
-      ctx.save();
-      ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 3 * scale;
-      this.roundRectPath(ctx, pipX, pipY, pipW, pipH, 26 * scale);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-
-    if (cropMode === 'cinema-matte') {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      ctx.save();
-      ctx.filter = `blur(${Math.round(32 * scale)}px) brightness(0.28)`;
-      const bgScale = Math.max(W / vw, H / vh) * 1.1;
-      ctx.drawImage(video, (W - vw * bgScale) / 2, (H - vh * bgScale) / 2, vw * bgScale, vh * bgScale);
-      ctx.restore();
-
-      const cardW = W * 0.94;
-      const cardH = Math.min(H * 0.46, cardW * (vh / vw));
-      const cardX = (W - cardW) / 2;
-      const cardY = H * 0.25;
-
-      ctx.save();
-      this.roundRectPath(ctx, cardX, cardY, cardW, cardH, 20 * scale);
-      ctx.clip();
-      const zw = cardW * zoom;
-      const zh = cardH * zoom;
-      ctx.drawImage(video, cardX - (zw - cardW) / 2, cardY - (zh - cardH) / 2, zw, zh);
-      ctx.restore();
-
-      ctx.save();
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
-      ctx.lineWidth = 2 * scale;
-      this.roundRectPath(ctx, cardX, cardY, cardW, cardH, 20 * scale);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-
-    // Default: `active-speaker` centered 9:16 crop tracking activePanX
-    this.drawCropBox(ctx, video, 0, 0, W, H, zoom, activePanX);
-  }
-
-  /**
-   * Studio Simulation for Demo Mode so user can preview Active Speaker Switch,
-   * Dual Split-Screen, and Reaction PiP before uploading a real MP4!
-   */
-  drawDemoTwoSpeakerStage(ctx, W, H, t, cropMode, zoom, activePanX, activeSide, accentColor, scale, reel) {
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#070B14');
-    bg.addColorStop(0.55, '#05070B');
-    bg.addColorStop(1, '#030407');
+  drawDemoSingleSpeaker(ctx, W, H, zoom, activePanX, activeSide, t, accentColor, scale, reel) {
+    const bg = ctx.createRadialGradient(W / 2, H * 0.42, 40 * scale, W / 2, H * 0.5, H * 0.7);
+    bg.addColorStop(0, activeSide === 'right' ? '#0D1B36' : '#0B1426');
+    bg.addColorStop(1, '#05070B');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    const drawSpeakerPanel = (x, y, w, h, label, role, isTalking, color) => {
-      ctx.save();
-      this.roundRectPath(ctx, x, y, w, h, 24 * scale);
-      ctx.clip();
-
-      const g = ctx.createRadialGradient(x + w / 2, y + h * 0.42, 20 * scale, x + w / 2, y + h * 0.45, w * 0.75);
-      g.addColorStop(0, isTalking ? `${color}38` : 'rgba(30, 41, 59, 0.28)');
-      g.addColorStop(1, '#060913');
-      ctx.fillStyle = g;
-      ctx.fillRect(x, y, w, h);
-
-      // Minimalist stylized silhouette avatar
-      const cx = x + w / 2;
-      const cy = y + h * 0.43;
-      const r = Math.min(w, h) * 0.16 * (isTalking ? zoom : 1);
-      ctx.fillStyle = isTalking ? '#1E293B' : '#0F172A';
-      ctx.strokeStyle = isTalking ? color : 'rgba(148,163,184,0.25)';
-      ctx.lineWidth = 4 * scale;
-      ctx.beginPath();
-      ctx.arc(cx, cy - r * 0.35, r * 0.58, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy + r * 0.95, r * 1.05, Math.PI, 0);
-      ctx.fill();
-      ctx.stroke();
-
-      // Label badge
-      ctx.fillStyle = isTalking ? color : '#64748B';
-      ctx.font = `700 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(`${role} ${isTalking ? '• SPEAKING' : '• LISTENING'}`, cx, y + h - 42 * scale);
-      ctx.restore();
-
-      ctx.save();
-      ctx.strokeStyle = isTalking ? color : 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = (isTalking ? 3 : 1.5) * scale;
-      this.roundRectPath(ctx, x, y, w, h, 24 * scale);
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    const leftTalking = activeSide !== 'right';
-    if (cropMode === 'dual-split') {
-      drawSpeakerPanel(24 * scale, 24 * scale, W - 48 * scale, H / 2 - 36 * scale, 'HOST', 'HOST (LEFT CAM)', leftTalking, accentColor);
-      drawSpeakerPanel(24 * scale, H / 2 + 12 * scale, W - 48 * scale, H / 2 - 36 * scale, 'GUEST', 'GUEST (RIGHT CAM)', !leftTalking, '#38BDF8');
-    } else if (cropMode === 'pip-reaction') {
-      const mainRole = leftTalking ? 'HOST (LEFT CAM)' : 'GUEST (RIGHT CAM)';
-      const pipRole = leftTalking ? 'GUEST' : 'HOST';
-      drawSpeakerPanel(0, 0, W, H, mainRole, mainRole, true, accentColor);
-      drawSpeakerPanel(W - 310 * scale, 140 * scale, 265 * scale, 330 * scale, pipRole, pipRole, false, '#38BDF8');
-    } else if (cropMode === 'cinema-matte') {
-      drawSpeakerPanel(32 * scale, H * 0.25, W - 64 * scale, H * 0.44, 'WIDE 16:9', '2-SPEAKER PODCAST', true, accentColor);
-    } else {
-      const role = activePanX > 10 ? 'GUEST (CENTERED)' : activePanX < -10 ? 'HOST (CENTERED)' : 'ACTIVE SPEAKER';
-      drawSpeakerPanel(0, 0, W, H, role, role, true, accentColor);
-    }
-
-    // Subtle topic tag
+    // Warm subtle studio rim bokeh
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.font = `600 ${Math.round(20 * scale)}px "Space Grotesk", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText(reel.category.toUpperCase(), W / 2, H * 0.04);
+    ctx.fillStyle = activeSide === 'right' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(59, 130, 246, 0.16)';
+    ctx.beginPath();
+    ctx.arc(W * 0.25, H * 0.3, 180 * scale, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
-  }
 
-  drawEditorialHook(ctx, W, boxY, t, hookText, hookStyle, accentColor, scale) {
-    if (!hookText) return;
-    const enter = Math.min(1, t / 0.25);
-    const exit = t > 2.55 ? Math.max(0, 1 - (t - 2.55) / 0.5) : 1;
-    const ease = 1 - Math.pow(1 - enter, 3);
-    const alpha = ease * exit;
-    if (alpha <= 0.02) return;
-
+    // Centered Single Speaker Silhouette (Host OR Guest — strictly one!)
+    const cx = W / 2;
+    const cy = H * 0.45;
+    const r = 185 * scale * zoom;
     ctx.save();
-    ctx.globalAlpha = alpha;
-    const slideY = (1 - ease) * -20 * scale;
-    const boxW = W * 0.84;
-    const boxX = (W - boxW) / 2;
-    const y = boxY + slideY;
-
-    ctx.font = `800 ${Math.round(38 * scale)}px "Plus Jakarta Sans", sans-serif`;
-    const lines = this.wrapText(ctx, hookText, boxW - 68 * scale);
-    const lineH = 48 * scale;
-    const boxH = lines.length * lineH + 42 * scale;
-
-    if (hookStyle === 'clean-white') {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(0,0,0,0.45)';
-      ctx.shadowBlur = 22 * scale;
-      this.roundRectPath(ctx, boxX, y, boxW, boxH, 16 * scale);
-      ctx.fill();
-      ctx.fillStyle = '#090D16';
-    } else {
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.6)';
-      ctx.lineWidth = 2.5 * scale;
-      ctx.shadowColor = 'rgba(0,0,0,0.55)';
-      ctx.shadowBlur = 24 * scale;
-      this.roundRectPath(ctx, boxX, y, boxW, boxH, 18 * scale);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-    }
-
-    ctx.shadowBlur = 0;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    lines.forEach((line, idx) => ctx.fillText(line, W / 2, y + 22 * scale + lineH * (idx + 0.5)));
-    ctx.restore();
-  }
-
-  drawEditorialCallout(ctx, W, pillY, elapsed, totalWin, text, accentColor, scale) {
-    const enter = Math.min(1, elapsed / 0.25);
-    const exit = elapsed > totalWin - 0.35 ? Math.max(0, (totalWin - elapsed) / 0.35) : 1;
-    const alpha = enter * exit;
-    if (alpha <= 0.02) return;
-
-    const slideY = (1 - Math.pow(enter, 0.5)) * 16 * scale;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.font = `700 ${Math.round(27 * scale)}px "Space Grotesk", sans-serif`;
-    const label = text.toUpperCase();
-    const tw = ctx.measureText(label).width;
-    const pillW = Math.min(W * 0.78, tw + 74 * scale);
-    const pillH = 56 * scale;
-    const pillX = (W - pillW) / 2;
-    const y = pillY + slideY;
-
-    ctx.fillStyle = 'rgba(8, 13, 24, 0.9)';
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2 * scale;
-    this.roundRectPath(ctx, pillX, y, pillW, pillH, 14 * scale);
+    ctx.fillStyle = '#111827';
+    ctx.strokeStyle = activeSide === 'right' ? '#38BDF8' : accentColor;
+    ctx.lineWidth = 4 * scale;
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.45, r * 0.55, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(pillX + 14 * scale, y + 13 * scale, 6 * scale, pillH - 26 * scale);
+    ctx.beginPath();
+    ctx.arc(cx, cy + r * 0.95, r * 1.05, Math.PI, 0);
+    ctx.fill();
+    ctx.stroke();
 
-    ctx.fillStyle = '#F8FAFC';
+    // Subtle Shure-style mic silhouette in bottom-right foreground (like @yoons.work / @kreatize_)
+    ctx.fillStyle = '#030407';
+    this.roundRectPath(ctx, W * 0.66, H * 0.62, 130 * scale, 210 * scale, 52 * scale);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(148,163,184,0.6)';
+    ctx.font = `600 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, W / 2 + 6 * scale, y + pillH / 2);
+    const label = activeSide === 'right' ? 'SPEAKER B (CENTERED)' : 'SPEAKER A (CENTERED)';
+    ctx.fillText(label, W / 2, H * 0.06);
     ctx.restore();
   }
 
-  drawCaptions(ctx, W, captionY, words = [], t, style, accentColor, fontSize, scale) {
+  drawBRollCutaway(ctx, W, H, brollAsset, progress, t, accentColor, query, scale) {
+    const zoom = 1.04 + 0.08 * progress;
+    if (brollAsset?.video && brollAsset.video.readyState >= 2) {
+      if (brollAsset.video.paused) brollAsset.video.play().catch(() => {});
+      ctx.save();
+      ctx.filter = 'contrast(1.08) saturate(0.82) brightness(0.75)';
+      this.drawCenteredSpeakerCrop(ctx, brollAsset.video, 0, 0, W, H, zoom, 0);
+      ctx.restore();
+    } else if (brollAsset?.img && brollAsset.img.complete) {
+      const iw = brollAsset.img.naturalWidth;
+      const ih = brollAsset.img.naturalHeight;
+      const s = Math.max(W / iw, H / ih) * zoom;
+      ctx.save();
+      ctx.filter = 'contrast(1.08) saturate(0.82) brightness(0.75)';
+      ctx.drawImage(brollAsset.img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+      ctx.restore();
+    } else {
+      // Moody cinema atmospheric B-roll fallback when Pexels key isn't set
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, '#040812');
+      bg.addColorStop(0.5, '#0B162C');
+      bg.addColorStop(1, '#030509');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Architectural silhouette pillars + subtle light beam
+      ctx.save();
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
+      const beamX = W * (0.2 + 0.4 * progress);
+      ctx.beginPath();
+      ctx.moveTo(beamX, 0);
+      ctx.lineTo(beamX + 260 * scale, 0);
+      ctx.lineTo(beamX + 520 * scale, H);
+      ctx.lineTo(beamX - 120 * scale, H);
+      ctx.closePath();
+      ctx.fill();
+
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = 'rgba(5, 8, 16, 0.72)';
+        const px = ((i * 220 - progress * 80) * scale) % (W + 100 * scale);
+        ctx.fillRect(px, 0, 58 * scale, H);
+      }
+
+      if (query) {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.font = `600 ${Math.round(22 * scale)}px "Space Grotesk", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(`B-ROLL SCENE: ${query.toUpperCase()}`, W / 2, H * 0.08);
+      }
+      ctx.restore();
+    }
+  }
+
+  drawIosViewerFrame(ctx, W, H, videoEl, hasVideoFrame, brollAsset, activePanX, activeSide, zoom, scene, t, accentColor, scale) {
+    // @kreatize_-inspired stark white iOS Photos Viewer wrapper
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, W, H);
+
+    // iOS top bar
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `700 ${Math.round(30 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillText('‹', 52 * scale, 118 * scale);
+    ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.round(28 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText('Today', W / 2, 106 * scale);
+    ctx.fillStyle = '#64748B';
+    ctx.font = `500 ${Math.round(22 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText('20:30', W / 2, 140 * scale);
+    ctx.fillStyle = '#0F172A';
+    ctx.textAlign = 'right';
+    ctx.fillText('•••', W - 52 * scale, 118 * scale);
+
+    // Centered media window inside iOS viewer
+    const boxX = 48 * scale;
+    const boxY = 205 * scale;
+    const boxW = W - 96 * scale;
+    const boxH = H * 0.56;
+
+    ctx.save();
+    this.roundRectPath(ctx, boxX, boxY, boxW, boxH, 28 * scale);
+    ctx.clip();
+    if (hasVideoFrame) {
+      this.drawCenteredSpeakerCrop(ctx, videoEl, boxX, boxY, boxW, boxH, zoom, activePanX);
+    } else if (brollAsset?.img && brollAsset.img.complete) {
+      const iw = brollAsset.img.naturalWidth;
+      const ih = brollAsset.img.naturalHeight;
+      const s = Math.max(boxW / iw, boxH / ih) * zoom;
+      ctx.drawImage(brollAsset.img, boxX + (boxW - iw * s) / 2, boxY + (boxH - ih * s) / 2, iw * s, ih * s);
+    } else {
+      this.drawDemoSingleSpeaker(ctx, boxW, boxH, zoom, activePanX, activeSide, t, accentColor, scale * 0.85, { category: '' });
+    }
+
+    // Large bold white Serif accent keyword in top-right (inspired by @kreatize_ "Goal")
+    if (scene?.displayKeyword) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 16 * scale;
+      ctx.font = `italic 700 ${Math.round(68 * scale)}px Georgia, serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText(scene.displayKeyword, boxX + boxW - 36 * scale, boxY + 96 * scale);
+    }
+    ctx.restore();
+
+    // Bottom iOS scrubber strip
+    const barY = H - 230 * scale;
+    for (let i = 0; i < 9; i++) {
+      ctx.fillStyle = i === 4 ? accentColor : '#CBD5E1';
+      this.roundRectPath(ctx, 110 * scale + i * 96 * scale, barY, 76 * scale, 88 * scale, 10 * scale);
+      ctx.fill();
+    }
+  }
+
+  drawAeMetaphorScene(ctx, W, H, progress, elapsed, scene, accentColor, highlightColor, scale) {
+    // @kreatize_ & @yoons.work inspired dark dotted-grid + 3D milestone path + RGB split text
+    ctx.fillStyle = '#05070B';
+    ctx.fillRect(0, 0, W, H);
+
+    // Dotted grid
+    ctx.save();
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.22)';
+    const gap = 54 * scale;
+    for (let x = gap / 2; x < W; x += gap) {
+      for (let y = gap / 2; y < H; y += gap) {
+        ctx.fillRect(x, y, 3 * scale, 3 * scale);
+      }
+    }
+    ctx.restore();
+
+    // Speed lines radiating from center
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 2 * scale;
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const r1 = 220 * scale;
+      const r2 = (440 + ((progress * 200 + i * 37) % 300)) * scale;
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + Math.cos(ang) * r1, H * 0.44 + Math.sin(ang) * r1);
+      ctx.lineTo(W / 2 + Math.cos(ang) * r2, H * 0.44 + Math.sin(ang) * r2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Winding milestone path with glowing progress trail
+    const startY = H * 0.62;
+    const endY = H * 0.26;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 34 * scale;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.22, startY);
+    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.15, H * 0.36, W * 0.56, endY);
+    ctx.stroke();
+
+    // Glowing active path
+    ctx.strokeStyle = accentColor;
+    ctx.shadowColor = highlightColor;
+    ctx.shadowBlur = 24 * scale;
+    ctx.lineWidth = 14 * scale;
+    ctx.setLineDash([1200 * scale]);
+    ctx.lineDashOffset = (1 - Math.min(1, progress * 1.15)) * 1200 * scale;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.22, startY);
+    ctx.bezierCurveTo(W * 0.85, H * 0.52, W * 0.15, H * 0.36, W * 0.56, endY);
+    ctx.stroke();
+    ctx.restore();
+
+    // Milestone Node Badge + Target Keyword with subtle @yoons.work RGB micro-split
+    const nodeY = endY;
+    const nodeX = W * 0.56;
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.shadowColor = highlightColor;
+    ctx.shadowBlur = 28 * scale;
+    ctx.beginPath();
+    ctx.arc(nodeX, nodeY, 54 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#05070B';
+    ctx.font = `800 ${Math.round(34 * scale)}px "Space Grotesk", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('01', nodeX, nodeY);
+
+    const kw = (scene?.displayKeyword || 'NEXT LEVEL').toUpperCase();
+    const rgbShift = elapsed < 0.45 ? 4 * scale : 1.5 * scale;
+    ctx.font = `800 ${Math.round(72 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
+    ctx.fillText(kw, W / 2 - rgbShift, H * 0.50);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.fillText(kw, W / 2 + rgbShift, H * 0.50);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(kw, W / 2, H * 0.50);
+    ctx.restore();
+  }
+
+  drawMaskedSpeakerBullets(ctx, W, H, videoEl, hasVideoFrame, activePanX, activeSide, zoom, progress, scene, accentColor, highlightColor, scale) {
+    // @kreatize_-inspired dark dotted-grid + circular masked speaker on left + 3 takeaway bullets on right
+    ctx.fillStyle = '#06080F';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    const gap = 48 * scale;
+    for (let x = gap / 2; x < W; x += gap) {
+      for (let y = gap / 2; y < H; y += gap) {
+        ctx.fillRect(x, y, 2.5 * scale, 2.5 * scale);
+      }
+    }
+
+    // 4-point glowing star sparkles
+    const stars = [
+      [W * 0.78, H * 0.22],
+      [W * 0.88, H * 0.56],
+      [W * 0.34, H * 0.19],
+    ];
+    stars.forEach(([sx, sy], i) => {
+      ctx.fillStyle = i % 2 === 0 ? highlightColor : '#FACC15';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    // Left Circular/Pill Masked Speaker Cutout
+    const maskX = 48 * scale;
+    const maskY = H * 0.27;
+    const maskW = 360 * scale;
+    const maskH = 520 * scale;
+
+    ctx.save();
+    this.roundRectPath(ctx, maskX, maskY, maskW, maskH, 180 * scale);
+    ctx.clip();
+    if (hasVideoFrame) {
+      this.drawCenteredSpeakerCrop(ctx, videoEl, maskX, maskY, maskW, maskH, zoom, activePanX);
+    } else {
+      this.drawDemoSingleSpeaker(ctx, maskW, maskH, zoom, activePanX, activeSide, progress * 10, accentColor, scale * 0.65, { category: '' });
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 4 * scale;
+    this.roundRectPath(ctx, maskX, maskY, maskW, maskH, 180 * scale);
+    ctx.stroke();
+    ctx.restore();
+
+    // Right 3 Animated Bullet Takeaways with triangle markers
+    const bullets = scene?.bullets?.length ? scene.bullets : ['Focus on 1 lever', 'Remove fluff fast', 'Deliver the payoff'];
+    bullets.slice(0, 3).forEach((text, i) => {
+      const enter = Math.min(1, Math.max(0, (progress - i * 0.18) * 3.5));
+      if (enter <= 0.02) return;
+      const by = H * 0.34 + i * 135 * scale + (1 - enter) * 20 * scale;
+      const bx = 445 * scale;
+
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.fillStyle = '#FACC15';
+      ctx.font = `700 ${Math.round(28 * scale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText('◀', bx, by);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = `700 ${Math.round(34 * scale)}px "Plus Jakarta Sans", sans-serif`;
+      const lines = this.wrapText(ctx, text, W - bx - 64 * scale);
+      lines.forEach((ln, li) => ctx.fillText(ln, bx + 44 * scale, by + li * 42 * scale));
+      ctx.restore();
+    });
+  }
+
+  drawCleanHookOpener(ctx, W, H, t, hookText, accentColor, scale) {
+    const enter = Math.min(1, t / 0.22);
+    const exit = t > 2.3 ? Math.max(0, 1 - (t - 2.3) / 0.45) : 1;
+    const alpha = enter * exit;
+    if (alpha <= 0.02) return;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = `800 ${Math.round(42 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    const lines = this.wrapText(ctx, hookText, W * 0.8);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 18 * scale;
+    lines.forEach((line, idx) => {
+      const y = 175 * scale + idx * 54 * scale;
+      ctx.fillStyle = idx === 0 ? '#FFFFFF' : '#38BDF8';
+      ctx.fillText(line, W / 2, y);
+    });
+    ctx.restore();
+  }
+
+  /**
+   * @yoons.work & @kreatize_ Editorial Word-by-Word Subtitles:
+   * - Clean geometric typography with subtle shadow (no bulky AI boxes)
+   * - Important words (`emphasisWords`) get contrasting color, serif italic, or hollow outline
+   */
+  drawEditorialSubtitles(ctx, W, captionY, words = [], emphasisWords = [], t, accentColor, highlightColor, fontSize, scale, darkModeOnLightBg = false) {
     if (!words || words.length === 0) return;
 
     const CHUNK = 3;
@@ -413,52 +516,58 @@ export class ReelCanvasRenderer {
     const group = words.slice(groupStart, groupStart + CHUNK);
     if (!group.length) return;
 
-    ctx.save();
-    const useUpper = style === 'shamani-bold' || style === 'editorial-blue';
-    ctx.font = `800 ${Math.round(fontSize)}px "Plus Jakarta Sans", sans-serif`;
-    const spaceW = 18 * scale;
+    const emphSet = new Set(emphasisWords.map((w) => w.toLowerCase()));
+    const spaceW = 16 * scale;
 
     const boxes = group.map((item) => {
-      const txt = useUpper ? item.word.toUpperCase() : item.word;
-      return { item, txt, w: ctx.measureText(txt).width, isActive: t >= item.start && t <= item.end + 0.08 };
+      const clean = item.word.toLowerCase().replace(/[^\w]/g, '');
+      const isImportant = emphSet.has(clean);
+      const isActive = t >= item.start && t <= item.end + 0.08;
+      const wFontSize = isImportant ? fontSize * 1.15 : fontSize;
+      ctx.font = isImportant
+        ? `italic 700 ${Math.round(wFontSize)}px Georgia, serif`
+        : `700 ${Math.round(wFontSize)}px "Plus Jakarta Sans", sans-serif`;
+      return {
+        txt: item.word,
+        w: ctx.measureText(item.word).width,
+        wFontSize,
+        isImportant,
+        isActive,
+      };
     });
 
     const totalW = boxes.reduce((a, b) => a + b.w, 0) + spaceW * Math.max(0, boxes.length - 1);
     let cursorX = (W - totalW) / 2;
 
-    if (style === 'minimal-pill') {
-      ctx.fillStyle = 'rgba(5, 8, 16, 0.85)';
-      this.roundRectPath(ctx, cursorX - 24 * scale, captionY - fontSize * 0.72, totalW + 48 * scale, fontSize * 1.44, 16 * scale);
-      ctx.fill();
-    }
-
+    ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
     for (const box of boxes) {
-      if (box.isActive && style === 'shamani-bold') {
-        ctx.save();
-        ctx.fillStyle = accentColor;
-        this.roundRectPath(ctx, cursorX - 12 * scale, captionY - fontSize * 0.62, box.w + 24 * scale, fontSize * 1.26, 12 * scale);
-        ctx.fill();
-        ctx.restore();
-      }
+      ctx.font = box.isImportant
+        ? `italic 700 ${Math.round(box.wFontSize)}px Georgia, serif`
+        : `700 ${Math.round(box.wFontSize)}px "Plus Jakarta Sans", sans-serif`;
 
       ctx.save();
-      ctx.lineWidth = 8 * scale;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-      ctx.lineJoin = 'round';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-      ctx.shadowBlur = 12 * scale;
-      ctx.strokeText(box.txt, cursorX, captionY);
-
-      if (box.isActive) {
-        if (style === 'editorial-blue') ctx.fillStyle = '#38BDF8';
-        else if (style === 'cinema-clean') ctx.fillStyle = '#FBBF24';
-        else ctx.fillStyle = '#FFFFFF';
-      } else {
-        ctx.fillStyle = style === 'cinema-clean' ? '#E2E8F0' : '#FFFFFF';
+      if (!darkModeOnLightBg) {
+        ctx.lineWidth = 7 * scale;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+        ctx.lineJoin = 'round';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+        ctx.shadowBlur = 14 * scale;
+        ctx.strokeText(box.txt, cursorX, captionY);
       }
+
+      if (box.isImportant && box.isActive) {
+        ctx.fillStyle = '#FBBF24';
+      } else if (box.isImportant) {
+        ctx.fillStyle = highlightColor;
+      } else if (box.isActive) {
+        ctx.fillStyle = darkModeOnLightBg ? accentColor : '#FFFFFF';
+      } else {
+        ctx.fillStyle = darkModeOnLightBg ? '#0F172A' : 'rgba(241, 245, 249, 0.88)';
+      }
+
       ctx.fillText(box.txt, cursorX, captionY);
       ctx.restore();
 
