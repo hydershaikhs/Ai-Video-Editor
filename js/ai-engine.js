@@ -25,7 +25,7 @@ export const VISUAL_MODES = [
 export const PASS1_CURATION_PROMPT = `You are an experienced Podcast Video Editor & Creative Director.
 Analyze the ENTIRE podcast transcript (English, Hindi, Urdu, Roman Urdu, or Hinglish):
 1. Do NOT cluster clips at the beginning — evaluate the entire podcast from start to finish.
-2. For podcasts >= 3 minutes, select EXACTLY 5 completely different moments (each 20 to 32 seconds long) covering diverse angles: problem-solving, unexpected revelation, contrarian opinion, humor/funny story, or emotional storytelling. For short test videos under 3 minutes, select 1 to 5 valid clips fitting within the actual video duration.
+2. For podcasts >= 3 minutes, select EXACTLY 6 completely different moments (each 20 to 32 seconds long) covering diverse angles: problem-solving, unexpected revelation, contrarian opinion, humor/funny story, emotional storytelling, and actionable blueprint. For short test videos under 3 minutes, select 1 to 6 valid clips fitting within the actual video duration.
 3. Every clip MUST be a complete mini-story (opening hook -> meaningful context -> satisfying payoff).
 4. NEVER invent dialogue, alter the speaker's meaning, or invent timestamps beyond the transcript end. Never output fake numeric viral scores.
 5. Generate honest, non-spammy platform-specific SEO for Instagram Reels, Facebook Reels, and TikTok.
@@ -120,6 +120,13 @@ Return STRICT JSON ONLY:
 }`;
 }
 
+function parseKeyList(rawKey = '') {
+  return String(rawKey || '')
+    .split(/[\n,;]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
 function parseRetryAfterSec(errBody, retryHeader) {
   if (retryHeader && Number.isFinite(Number(retryHeader)) && Number(retryHeader) > 0) {
     return Math.ceil(Number(retryHeader));
@@ -160,6 +167,8 @@ export async function transcribeChunksWithGroq({
     ? existingResults.slice()
     : new Array(chunks.length);
   let completed = results.filter(Boolean).length;
+  const groqKeys = parseKeyList(groqKey);
+  let activeKeyIdx = 0;
   // Sequential processing for >2 chunks prevents burst collisions on Groq's free audio-per-minute quota
   const CONCURRENCY = chunks.length > 2 ? 1 : chunks.length;
   let nextIdx = 0;
@@ -176,7 +185,7 @@ export async function transcribeChunksWithGroq({
     whisperLang = 'hi';
   }
 
-  const sendChunk = async (chunk, i, modelName) => {
+  const sendChunk = async (chunk, i, modelName, keyToUse) => {
     const form = new FormData();
     form.append('file', chunk.blob, chunk.filename || `chunk_${i}.wav`);
     form.append('model', modelName);
@@ -188,12 +197,12 @@ export async function transcribeChunksWithGroq({
     form.append('timestamp_granularities[]', 'segment');
 
     if (useVercelApi) {
-      if (groqKey) form.append('apiKey', groqKey);
+      if (keyToUse) form.append('apiKey', keyToUse);
       return fetch('/api/transcribe', { method: 'POST', body: form });
     }
     return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${groqKey}` },
+      headers: { Authorization: `Bearer ${keyToUse}` },
       body: form,
     });
   };
@@ -206,10 +215,12 @@ export async function transcribeChunksWithGroq({
       let res = null;
       let lastRateLimitMsg = '';
       const modelOrder = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+      const maxAttempts = Math.max(6, groqKeys.length * 2 + 2);
 
-      for (let attempt = 0; attempt < 6; attempt++) {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const modelName = modelOrder[attempt % modelOrder.length];
-        res = await sendChunk(chunk, i, modelName);
+        const keyToUse = groqKeys.length ? groqKeys[activeKeyIdx % groqKeys.length] : '';
+        res = await sendChunk(chunk, i, modelName, keyToUse);
 
         if (res.ok) break;
 
@@ -218,6 +229,17 @@ export async function transcribeChunksWithGroq({
           lastRateLimitMsg = extractGroqErrorMessage(errBody);
           const retryHeader = Number(res.headers.get('retry-after')) || 0;
           const waitSec = parseRetryAfterSec(errBody, retryHeader);
+
+          // If multiple Groq keys are provided, rotate to the next key immediately with zero wait!
+          if (groqKeys.length > 1 && attempt + 1 < maxAttempts) {
+            activeKeyIdx = (activeKeyIdx + 1) % groqKeys.length;
+            onProgress(
+              Math.round((completed / chunks.length) * 100),
+              `Key #${((activeKeyIdx + groqKeys.length - 1) % groqKeys.length) + 1} hit limit — rotating immediately to Key #${activeKeyIdx + 1} on chunk ${i + 1}/${chunks.length}...`
+            );
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
 
           // If this Whisper model hit an hourly/daily cooldown (>90s), try switching immediately or fail cleanly
           if (waitSec > 90) {
@@ -307,8 +329,68 @@ export async function transcribeChunksWithGroq({
   return allSegments;
 }
 
+/**
+ * Fast 1-shot Deepgram Nova-2 transcription + native Host/Guest speaker diarization.
+ */
+export async function transcribeWithDeepgram({
+  chunks,
+  deepgramKey,
+  captionLanguage = 'roman',
+  onProgress = () => {},
+}) {
+  const blob = chunks?.[0]?.blob;
+  if (!blob) throw new Error('No audio track extracted for Deepgram.');
+  onProgress(30, 'Uploading compact audio to Deepgram Nova-2 (1-shot + speaker diarization)...');
+
+  const langParam = captionLanguage === 'hindi' ? 'language=hi' : captionLanguage === 'english' ? 'language=en' : 'detect_language=true';
+  const url = `https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&utterances=true&diarize=true&${langParam}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Token ${deepgramKey.trim()}`,
+      'Content-Type': blob.type || 'audio/mpeg',
+    },
+    body: blob,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Deepgram error (${res.status}): ${errText.slice(0, 180)}`);
+  }
+
+  onProgress(90, 'Parsing diarized Host & Guest word timestamps...');
+  const payload = await res.json();
+  const utterances = payload?.results?.utterances || [];
+  if (utterances.length > 0) {
+    return utterances.map((u) => ({
+      start: Number(u.start) || 0,
+      end: Number(u.end) || 0,
+      speaker: u.speaker === 0 ? 'host-left' : 'guest-right',
+      text: (u.transcript || '').trim(),
+      words: (u.words || []).map((w) => ({
+        word: (w.punctuated_word || w.word || '').trim(),
+        start: Number(w.start) || 0,
+        end: Number(w.end) || 0,
+      })).filter((w) => w.word),
+    }));
+  }
+
+  const alt = payload?.results?.channels?.[0]?.alternatives?.[0];
+  if (!alt?.transcript) throw new Error('Deepgram returned empty transcript.');
+  return [{
+    start: 0,
+    end: chunks[0].endSec || 60,
+    text: alt.transcript.trim(),
+    words: (alt.words || []).map((w) => ({
+      word: (w.punctuated_word || w.word || '').trim(),
+      start: Number(w.start) || 0,
+      end: Number(w.end) || 0,
+    })).filter((w) => w.word),
+  }];
+}
+
 export function buildCompactTranscript(segments, maxChars = 115000) {
-  const lines = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.text}`);
+  const lines = segments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.speaker ? `[${s.speaker}] ` : ''}${s.text}`);
   const joined = lines.join('\n');
   if (joined.length <= maxChars) return joined;
   const step = Math.ceil(lines.length / 1900);
@@ -316,18 +398,20 @@ export function buildCompactTranscript(segments, maxChars = 115000) {
 }
 
 async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userPrompt }) {
+  const cleanKey = parseKeyList(apiKey)[0] || '';
   let rawJsonText = '';
   if (useVercelApi) {
     const res = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, apiKey, transcript: userPrompt, prompt: systemPrompt }),
+      body: JSON.stringify({ provider, apiKey: cleanKey, transcript: userPrompt, prompt: systemPrompt }),
     });
     if (!res.ok) throw new Error(`Server analysis failed: ${(await res.text()).slice(0, 180)}`);
     const payload = await res.json();
     rawJsonText = typeof payload.result === 'string' ? payload.result : JSON.stringify(payload);
   } else if (provider === 'groq') {
-    const callGroq = async (model, useJsonFormat = true) => {
+    const keys = parseKeyList(apiKey);
+    const callGroq = async (model, useJsonFormat = true, keyToUse = cleanKey) => {
       const body = {
         model,
         temperature: 0.35,
@@ -339,19 +423,22 @@ async function callLlmJson({ provider, apiKey, useVercelApi, systemPrompt, userP
       if (useJsonFormat) body.response_format = { type: 'json_object' };
       return fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keyToUse}` },
         body: JSON.stringify(body),
       });
     };
 
     const models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
     let res = null;
-    for (const m of models) {
-      res = await callGroq(m, true);
-      if (res.status === 400) res = await callGroq(m, false);
+    for (let mi = 0; mi < models.length; mi++) {
+      const m = models[mi];
+      const keyToUse = keys[mi % Math.max(1, keys.length)] || cleanKey;
+      res = await callGroq(m, true, keyToUse);
+      if (res.status === 400) res = await callGroq(m, false, keyToUse);
       if (res.status === 429) {
-        await new Promise((r) => setTimeout(r, 1800));
-        res = await callGroq(m, false);
+        const nextKey = keys[(mi + 1) % Math.max(1, keys.length)] || keyToUse;
+        await new Promise((r) => setTimeout(r, 1500));
+        res = await callGroq(m, false, nextKey);
       }
       if (res.ok) break;
     }
@@ -438,7 +525,7 @@ export async function analyzePodcastForViralReels({
     throw new Error('AI returned zero valid moments from the transcript.');
   }
 
-  const baseReels = hydrateReelsWithWords(pass1.reels.slice(0, 5), segments, creativePrefs);
+  const baseReels = hydrateReelsWithWords(pass1.reels.slice(0, 6), segments, creativePrefs);
 
   onProgress(50, 'Pass 2/2: Creative Director planning unique storyboards, speaker turns, B-roll & SFX...');
   let directedCount = 0;
@@ -501,7 +588,7 @@ export async function analyzePodcastForViralReels({
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(2, baseReels.length) }, () => runDirectorWorker()));
+  await Promise.all(Array.from({ length: Math.min(3, baseReels.length) }, () => runDirectorWorker()));
 
   // Save clean snapshot for Reset button
   baseReels.forEach((r) => {
@@ -514,7 +601,7 @@ export async function analyzePodcastForViralReels({
       tone: 'Conversational Podcast',
       pacing: 'Active Single-Speaker Cuts',
       detectedLanguage: captionLanguage,
-      summary: '5 complete mini-stories extracted across the full episode.',
+      summary: '6 complete mini-stories extracted across the full episode.',
     },
     reels: baseReels,
   };
@@ -608,7 +695,7 @@ export function detectEmphasisWords(words = [], explicitList = []) {
 export function hydrateReelsWithWords(reels, segments, creativePrefs = loadCreativePreferences()) {
   const personalities = EDITING_PERSONALITIES.map((p) => p.id);
 
-  return reels.slice(0, 5).map((reel, idx) => {
+  return reels.slice(0, 6).map((reel, idx) => {
     const startSec = Math.max(0, Number(reel.startSec) || 0);
     const rawEnd = Number(reel.endSec) || startSec + 25;
     const endSec = Math.max(startSec + 15, Math.min(startSec + 36, rawEnd));
