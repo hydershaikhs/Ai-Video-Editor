@@ -13,9 +13,11 @@ from fastapi import Depends, FastAPI, File, Form, Header, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from .api.agent_routes import build_agent_router
 from .config import Settings, get_settings
 from .db.sqlite import Database, utc_now_iso
 from .errors import NotFoundError, WorkerError, worker_error_handler
+from .orchestrator.planner import AgentOrchestrator
 from .providers.llm import ProviderRouter, is_ollama_running
 from .security import OriginValidationMiddleware, SecurityManager, SessionClaims, extract_bearer_token
 
@@ -70,6 +72,12 @@ def _disk_free_gb(path: Path) -> float | None:
         return round(usage.free / (1024**3), 2)
     except Exception:
         return None
+
+
+def _binary_available(name: str, fallbacks: list[str]) -> bool:
+    if shutil.which(name) is not None:
+        return True
+    return any(Path(p).exists() for p in fallbacks)
 
 
 def _classify_media_kind(ext: str, mime: str, explicit_kind: str | None) -> str:
@@ -128,9 +136,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.security = security
     app.state.router = router
+    app.state.orchestrator = AgentOrchestrator(db=db, settings=settings, router=router)
 
     app.add_middleware(OriginValidationMiddleware, allowed_origins=settings.allowed_origins)
     app.add_exception_handler(WorkerError, worker_error_handler)
+    app.include_router(build_agent_router())
 
     def require_session(token: str = Depends(extract_bearer_token)) -> SessionClaims:
         return security.verify_session_token(token)
@@ -154,11 +164,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "sqlite_ok": sqlite_ok,
             "disk_free_gb": _disk_free_gb(settings.data_dir),
             "capabilities": {
-                "ffmpeg": shutil.which("ffmpeg") is not None,
-                "ffprobe": shutil.which("ffprobe") is not None,
-                "blender": shutil.which("blender") is not None,
+                "ffmpeg": _binary_available(
+                    "ffmpeg",
+                    [r"D:\Antigravity Folder\.tools\ffmpeg\bin\ffmpeg.exe"],
+                ),
+                "ffprobe": _binary_available(
+                    "ffprobe",
+                    [r"D:\Antigravity Folder\.tools\ffmpeg\bin\ffprobe.exe"],
+                ),
+                "blender": _binary_available(
+                    "blender",
+                    [
+                        r"D:\Antigravity Folder\.tools\blender\blender.exe",
+                        r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
+                    ],
+                ),
                 "ollama": ollama_ok,
-                "whisper_cpp": shutil.which("whisper-cli") is not None or shutil.which("whisper-cpp") is not None,
+                "whisper_cpp": _binary_available(
+                    "whisper-cli",
+                    [r"D:\Antigravity Folder\.tools\whisper-cpp\Release\whisper-cli.exe"],
+                ),
                 "gemini_configured": bool(settings.gemini_api_key),
                 "groq_configured": bool(settings.groq_api_key),
             },

@@ -1,11 +1,16 @@
 import type {
+  AgentRun,
+  ApprovalRequest,
   AuditLogEntry,
   ChatMessage,
   DeepHealth,
+  DesktopWindow,
+  DiscoveredApp,
   MediaFile,
   PairExchangeResponse,
   Project,
   TaskRecord,
+  ToolDescriptor,
   TypedApiError,
   WorkerHealth,
 } from '@hyder/shared';
@@ -320,4 +325,132 @@ export async function invokeTauriRestartWorker(): Promise<DesktopSupervisorStatu
   if (!isTauriEnvironment()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<DesktopSupervisorStatus>('restart_worker');
+}
+
+// --- Phase 2: Autonomous Agent & Computer Control ---
+export async function fetchAgentTools(
+  workerUrl: string,
+  token: string,
+): Promise<{ tools: ToolDescriptor[]; apps: DiscoveredApp[] }> {
+  return authedJson(workerUrl, token, '/v1/agent/tools');
+}
+
+export async function fetchAgentAppsAndWindows(
+  workerUrl: string,
+  token: string,
+): Promise<{ apps: DiscoveredApp[]; windows: DesktopWindow[] }> {
+  return authedJson(workerUrl, token, '/v1/agent/apps');
+}
+
+export async function executeAgentTool(
+  workerUrl: string,
+  token: string,
+  payload: { project_id: string; tool_name: string; args: Record<string, unknown> },
+): Promise<{ requires_approval: boolean; approval?: ApprovalRequest; result?: Record<string, unknown> }> {
+  return authedJson(workerUrl, token, '/v1/agent/tools/execute', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function startAgentRun(
+  workerUrl: string,
+  token: string,
+  payload: {
+    project_id: string;
+    goal: string;
+    preferred_provider?: string;
+    explicit_steps?: Array<Record<string, unknown>>;
+  },
+): Promise<AgentRun> {
+  const data = await authedJson<{ run: AgentRun }>(workerUrl, token, '/v1/agent/runs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.run;
+}
+
+export async function fetchAgentRuns(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<AgentRun[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ runs: AgentRun[] }>(workerUrl, token, `/v1/agent/runs${qs}`);
+  return data.runs;
+}
+
+export async function cancelAgentRun(
+  workerUrl: string,
+  token: string,
+  runId: string,
+): Promise<AgentRun> {
+  const data = await authedJson<{ run: AgentRun }>(
+    workerUrl,
+    token,
+    `/v1/agent/runs/${encodeURIComponent(runId)}/cancel`,
+    { method: 'POST' },
+  );
+  return data.run;
+}
+
+export async function fetchApprovalRequests(
+  workerUrl: string,
+  token: string,
+  status?: 'pending' | 'approved' | 'rejected',
+): Promise<ApprovalRequest[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const data = await authedJson<{ approvals: ApprovalRequest[] }>(
+    workerUrl,
+    token,
+    `/v1/agent/approvals${qs}`,
+  );
+  return data.approvals;
+}
+
+export async function resolveApprovalRequest(
+  workerUrl: string,
+  token: string,
+  approvalId: string,
+  decision: 'approve' | 'reject',
+): Promise<{
+  approval: ApprovalRequest;
+  run: AgentRun | null;
+  execution: { result?: Record<string, unknown> } | null;
+}> {
+  return authedJson(
+    workerUrl,
+    token,
+    `/v1/agent/approvals/${encodeURIComponent(approvalId)}/resolve`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    },
+  );
+}
+
+export async function fetchAgentScreenshotBlobUrl(
+  workerUrl: string,
+  token: string,
+  filename: string,
+): Promise<string> {
+  const cleanUrl = workerUrl.replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/v1/agent/screenshots/${encodeURIComponent(filename)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw await parseErrorResponse(res);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function saveWorkerProviderKey(
+  workerUrl: string,
+  token: string,
+  provider: 'gemini' | 'groq',
+  apiKey: string,
+): Promise<{ saved: boolean; provider: string }> {
+  return authedJson(workerUrl, token, '/v1/settings/provider-key', {
+    method: 'POST',
+    body: JSON.stringify({ provider, api_key: apiKey }),
+  });
 }

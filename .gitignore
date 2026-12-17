@@ -4,6 +4,7 @@ node_modules/
 dist/
 out/
 .turbo/
+*.tsbuildinfo
 
 # Python & Rust build artifacts
 __pycache__/

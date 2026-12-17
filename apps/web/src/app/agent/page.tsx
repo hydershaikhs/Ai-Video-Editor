@@ -13,16 +13,20 @@ import {
   Square,
   Upload,
 } from 'lucide-react';
-import type { ChatMessage, MediaFile } from '@hyder/shared';
+import type { AgentRun, ApprovalRequest, ChatMessage, MediaFile } from '@hyder/shared';
 import { useStudio } from '@/components/StudioContext';
 import {
   WorkerApiError,
+  fetchAgentRuns,
+  fetchApprovalRequests,
   fetchChatHistory,
   fetchFileBlobUrl,
   fetchFiles,
   recordWorkerChatTurn,
+  resolveApprovalRequest,
   sendWebServerChat,
   sendWorkerChat,
+  startAgentRun,
   uploadFileToWorker,
 } from '@/lib/worker-client';
 
@@ -30,6 +34,9 @@ export default function AgentPage() {
   const { isPaired, workerUrl, sessionToken, activeProjectId, webHealth, workerHealth } = useStudio();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
+  const [agentMode, setAgentMode] = useState<'chat' | 'autonomous'>('chat');
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [attachedIds, setAttachedIds] = useState<string[]>([]);
   const [input, setInput] = useState('');
@@ -51,12 +58,16 @@ export default function AgentPage() {
   const loadWorkspaceData = useCallback(async () => {
     if (!isPaired || !sessionToken) return;
     try {
-      const [hist, media] = await Promise.all([
+      const [hist, media, runList, aprList] = await Promise.all([
         fetchChatHistory(workerUrl, sessionToken, activeProjectId),
         fetchFiles(workerUrl, sessionToken, activeProjectId),
+        fetchAgentRuns(workerUrl, sessionToken, activeProjectId),
+        fetchApprovalRequests(workerUrl, sessionToken, 'pending'),
       ]);
       setMessages(hist);
       setFiles(media);
+      setRuns(runList);
+      setPendingApprovals(aprList);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to load chat history');
     }
@@ -182,6 +193,21 @@ export default function AgentPage() {
     setErrorBanner(null);
 
     try {
+      if (agentMode === 'autonomous') {
+        if (!isPaired || !sessionToken) {
+          setErrorBanner('Pair the local worker in Settings to run Autonomous Task Execution.');
+          return;
+        }
+        await startAgentRun(workerUrl, sessionToken, {
+          project_id: activeProjectId,
+          goal: text,
+          preferred_provider: preferredProvider,
+        });
+        setInput('');
+        await loadWorkspaceData();
+        return;
+      }
+
       if (isPaired && sessionToken) {
         try {
           const res = await sendWorkerChat(workerUrl, sessionToken, {
@@ -288,7 +314,23 @@ export default function AgentPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-blue-400" />
-            <h1 className="text-sm font-semibold text-white">AI Agent Orchestrator Chat</h1>
+            <h1 className="text-sm font-semibold text-white">AI Agent Orchestrator</h1>
+            <div className="ml-2 inline-flex rounded-lg border border-slate-700 bg-[#161b28] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setAgentMode('chat')}
+                className={`rounded-md px-2.5 py-1 ${agentMode === 'chat' ? 'bg-blue-600 text-white' : 'text-slate-400'}`}
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setAgentMode('autonomous')}
+                className={`rounded-md px-2.5 py-1 ${agentMode === 'autonomous' ? 'bg-blue-600 text-white' : 'text-slate-400'}`}
+              >
+                Plan & Execute
+              </button>
+            </div>
           </div>
           <div className="flex items-center gap-2 text-xs">
             <label htmlFor="provider-select" className="text-slate-400">
@@ -322,7 +364,100 @@ export default function AgentPage() {
         )}
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {messages.length === 0 ? (
+          {pendingApprovals.length > 0 && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs">
+              <div className="font-semibold text-amber-200">
+                Action Confirmation Required ({pendingApprovals.length})
+              </div>
+              {pendingApprovals.map((apr) => (
+                <div
+                  key={apr.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#0c0f17] p-2.5"
+                >
+                  <div className="min-w-0">
+                    <span className="font-medium text-white">{apr.tool_name}</span>{' '}
+                    <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                      {apr.permission_tier}
+                    </span>
+                    <div className="truncate font-mono text-[10px] text-slate-400">{apr.summary}</div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!sessionToken) return;
+                        void resolveApprovalRequest(workerUrl, sessionToken, apr.id, 'approve').then(
+                          () => void loadWorkspaceData(),
+                        );
+                      }}
+                      className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!sessionToken) return;
+                        void resolveApprovalRequest(workerUrl, sessionToken, apr.id, 'reject').then(
+                          () => void loadWorkspaceData(),
+                        );
+                      }}
+                      className="rounded border border-rose-500/40 px-2.5 py-1 text-[11px] text-rose-300"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {agentMode === 'autonomous' ? (
+            runs.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-500 px-6">
+                <Bot className="h-8 w-8 text-slate-600 mb-2" />
+                <p className="text-slate-300 font-medium">Autonomous Task Planner & Executor</p>
+                <p className="mt-1 max-w-md">
+                  Describe a Windows task (e.g. create workspace brief, launch Blender/Premiere, inspect a page in Chrome). Requires a free Gemini/Groq API key in Settings.
+                </p>
+              </div>
+            ) : (
+              runs.map((run) => (
+                <div
+                  key={run.id}
+                  className="rounded-xl border border-slate-800 bg-[#0c0f17] p-3.5 text-xs space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">{run.goal}</span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-blue-300">
+                      {run.status}
+                    </span>
+                  </div>
+                  {run.summary && <p className="text-[11px] text-slate-400">{run.summary}</p>}
+                  <div className="space-y-1">
+                    {run.steps.map((s, idx) => (
+                      <div
+                        key={s.step_id}
+                        className="flex items-center justify-between rounded border border-slate-800/80 bg-[#10131c] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate text-slate-200">
+                          {idx + 1}. {s.title} <span className="text-slate-500">({s.tool_name})</span>
+                        </span>
+                        <span className="ml-2 shrink-0 text-[10px] uppercase text-slate-400">
+                          {s.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {run.error_message && (
+                    <div className="text-[11px] text-rose-300">
+                      [{run.error_code}] {run.error_message}
+                    </div>
+                  )}
+                </div>
+              ))
+            )
+          ) : messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-500 px-6">
               <Bot className="h-8 w-8 text-slate-600 mb-2" />
               <p className="text-slate-300 font-medium">Real Agent Chat & Media Ingestion Ready</p>

@@ -78,6 +78,35 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     details_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    goal TEXT NOT NULL,
+    status TEXT NOT NULL,
+    current_step_index INTEGER NOT NULL DEFAULT 0,
+    provider TEXT,
+    model TEXT,
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    summary TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id TEXT PRIMARY KEY,
+    run_id TEXT REFERENCES agent_runs(id) ON DELETE CASCADE,
+    step_id TEXT,
+    tool_name TEXT NOT NULL,
+    permission_tier TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    args_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
 """
 
 
@@ -109,7 +138,7 @@ class Database:
                         "proj_default",
                         "Default Studio Workspace",
                         "Primary personal autonomous AI and media workspace on D: drive.",
-                        str(self.db_path.parent),
+                        str(self.db_path.parent / "projects" / "proj_default"),
                         now,
                         now,
                     ),
@@ -125,7 +154,15 @@ class Database:
             return False
 
     def counts(self) -> dict[str, int]:
-        tables = ["projects", "tasks", "chat_messages", "media_files", "audit_logs"]
+        tables = [
+            "projects",
+            "tasks",
+            "chat_messages",
+            "media_files",
+            "audit_logs",
+            "agent_runs",
+            "approval_requests",
+        ]
         result: dict[str, int] = {}
         with self.connect() as conn:
             for t in tables:
@@ -452,3 +489,171 @@ class Database:
             }
             for r in rows
         ]
+
+    # --- Agent Runs ---
+    def create_agent_run(
+        self,
+        goal: str,
+        project_id: str | None = "proj_default",
+        status: str = "planning",
+        provider: str | None = None,
+        model: str | None = None,
+        steps: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        rid = f"run_{uuid.uuid4().hex[:12]}"
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_runs (
+                    id, project_id, goal, status, current_step_index, provider, model,
+                    steps_json, summary, error_code, error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+                """,
+                (rid, project_id, goal, status, provider, model, json.dumps(steps or []), now, now),
+            )
+            conn.commit()
+        return self.get_agent_run(rid)  # type: ignore[return-value]
+
+    def update_agent_run(
+        self,
+        run_id: str,
+        status: str | None = None,
+        current_step_index: int | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        steps: list[dict[str, Any]] | None = None,
+        summary: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> dict[str, Any] | None:
+        cur = self.get_agent_run(run_id)
+        if not cur:
+            return None
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE agent_runs
+                SET status = ?, current_step_index = ?, provider = ?, model = ?,
+                    steps_json = ?, summary = ?, error_code = ?, error_message = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status if status is not None else cur["status"],
+                    current_step_index if current_step_index is not None else cur["current_step_index"],
+                    provider if provider is not None else cur["provider"],
+                    model if model is not None else cur["model"],
+                    json.dumps(steps if steps is not None else cur["steps"]),
+                    summary if summary is not None else cur["summary"],
+                    error_code if error_code is not None else cur["error_code"],
+                    error_message if error_message is not None else cur["error_message"],
+                    now,
+                    run_id,
+                ),
+            )
+            conn.commit()
+        return self.get_agent_run(run_id)
+
+    def get_agent_run(self, run_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        return self._row_to_agent_run(row) if row else None
+
+    def list_agent_runs(self, project_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if project_id:
+                rows = conn.execute(
+                    "SELECT * FROM agent_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (project_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM agent_runs ORDER BY created_at DESC LIMIT ?", (limit,)
+                ).fetchall()
+        return [self._row_to_agent_run(r) for r in rows]
+
+    @staticmethod
+    def _row_to_agent_run(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "project_id": r["project_id"],
+            "goal": r["goal"],
+            "status": r["status"],
+            "current_step_index": r["current_step_index"],
+            "provider": r["provider"],
+            "model": r["model"],
+            "steps": json.loads(r["steps_json"] or "[]"),
+            "summary": r["summary"],
+            "error_code": r["error_code"],
+            "error_message": r["error_message"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    # --- Approval Requests ---
+    def create_approval_request(
+        self,
+        tool_name: str,
+        permission_tier: str,
+        summary: str,
+        args: dict[str, Any],
+        run_id: str | None = None,
+        step_id: str | None = None,
+    ) -> dict[str, Any]:
+        aid = f"apr_{uuid.uuid4().hex[:12]}"
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO approval_requests (
+                    id, run_id, step_id, tool_name, permission_tier, summary, args_json, status, created_at, resolved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+                """,
+                (aid, run_id, step_id, tool_name, permission_tier, summary, json.dumps(args), now),
+            )
+            conn.commit()
+        return self.get_approval_request(aid)  # type: ignore[return-value]
+
+    def resolve_approval_request(self, approval_id: str, status: str) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE approval_requests SET status = ?, resolved_at = ? WHERE id = ?",
+                (status, now, approval_id),
+            )
+            conn.commit()
+        return self.get_approval_request(approval_id)
+
+    def get_approval_request(self, approval_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM approval_requests WHERE id = ?", (approval_id,)).fetchone()
+        return self._row_to_approval(row) if row else None
+
+    def list_approval_requests(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM approval_requests WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM approval_requests ORDER BY created_at DESC LIMIT ?", (limit,)
+                ).fetchall()
+        return [self._row_to_approval(r) for r in rows]
+
+    @staticmethod
+    def _row_to_approval(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "run_id": r["run_id"],
+            "step_id": r["step_id"],
+            "tool_name": r["tool_name"],
+            "permission_tier": r["permission_tier"],
+            "summary": r["summary"],
+            "args": json.loads(r["args_json"] or "{}"),
+            "status": r["status"],
+            "created_at": r["created_at"],
+            "resolved_at": r["resolved_at"],
+        }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AgentRunSchema,
+  ApprovalRequestSchema,
   PairExchangeResponseSchema,
   TaskRecordSchema,
   WorkerHealthSchema,
@@ -58,5 +60,49 @@ describe('@hyder/shared contracts', () => {
       client_name: 'tauri-desktop',
     });
     expect(res.ttl_seconds).toBe(1800);
+  });
+
+  it('validates agent run and approval schemas', () => {
+    const run = AgentRunSchema.parse({
+      id: 'run_1',
+      project_id: 'proj_default',
+      goal: 'Inspect workspace files',
+      status: 'awaiting_approval',
+      current_step_index: 0,
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      steps: [
+        {
+          step_id: 'step_1',
+          title: 'Delete temp file',
+          tool_name: 'delete_workspace_file',
+          permission_tier: 'DESTRUCTIVE',
+          requires_confirmation: true,
+          rationale: 'Clean old export',
+          args: { path: 'temp.txt' },
+          status: 'awaiting_approval',
+        },
+      ],
+      summary: null,
+      error_code: null,
+      error_message: null,
+      created_at: '2026-12-17T07:00:00Z',
+      updated_at: '2026-12-17T07:00:00Z',
+    });
+    expect(run.steps[0].permission_tier).toBe('DESTRUCTIVE');
+
+    const approval = ApprovalRequestSchema.parse({
+      id: 'apr_1',
+      run_id: 'run_1',
+      step_id: 'step_1',
+      tool_name: 'delete_workspace_file',
+      permission_tier: 'DESTRUCTIVE',
+      summary: 'Delete temp.txt',
+      args: { path: 'temp.txt' },
+      status: 'pending',
+      created_at: '2026-12-17T07:00:00Z',
+      resolved_at: null,
+    });
+    expect(approval.status).toBe('pending');
   });
 });

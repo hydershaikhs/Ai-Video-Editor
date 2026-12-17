@@ -38,7 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/voice-studio', label: 'Voice Studio', icon: Mic, phaseBadge: 'P5' },
   { href: '/motion-graphics', label: '3D Motion Graphics', icon: Box, phaseBadge: 'P6' },
   { href: '/media-library', label: 'Media Library', icon: Library, phaseBadge: 'P3' },
-  { href: '/computer-control', label: 'Computer Control', icon: MonitorCog, phaseBadge: 'P2' },
+  { href: '/computer-control', label: 'Computer Control', icon: MonitorCog },
   { href: '/projects', label: 'Projects', icon: FolderKanban },
   { href: '/history', label: 'Task History', icon: History },
   { href: '/settings', label: 'Settings', icon: Settings },
@@ -205,7 +205,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
             <span className="text-xs font-medium text-slate-400">
-              Phase 1 Foundation · Personal Autonomous AI & Studio Control Plane
+              Phase 2 · Autonomous Computer Agent & Studio Control Plane
             </span>
           </div>
           <div className="flex items-center gap-2">

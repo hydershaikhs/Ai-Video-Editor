@@ -137,3 +137,103 @@ export const TypedApiErrorSchema = z.object({
   details: z.record(z.unknown()).optional(),
 });
 export type TypedApiError = z.infer<typeof TypedApiErrorSchema>;
+
+export const PermissionTierSchema = z.enum([
+  'READ_ONLY',
+  'FILE_EDIT',
+  'MEDIA_PROCESS',
+  'APP_CONTROL',
+  'BROWSER_INTERACTION',
+  'DESTRUCTIVE',
+]);
+export type PermissionTier = z.infer<typeof PermissionTierSchema>;
+
+export const ToolDescriptorSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  permission_tier: PermissionTierSchema,
+  requires_confirmation: z.boolean(),
+});
+export type ToolDescriptor = z.infer<typeof ToolDescriptorSchema>;
+
+export const AgentStepStatusSchema = z.enum([
+  'pending',
+  'running',
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'rejected',
+  'cancelled',
+]);
+export type AgentStepStatus = z.infer<typeof AgentStepStatusSchema>;
+
+export const AgentPlanStepSchema = z.object({
+  step_id: z.string(),
+  title: z.string(),
+  tool_name: z.string(),
+  permission_tier: PermissionTierSchema,
+  requires_confirmation: z.boolean(),
+  rationale: z.string(),
+  args: z.record(z.unknown()).default({}),
+  status: AgentStepStatusSchema,
+  output: z.record(z.unknown()).nullable().optional(),
+  error_message: z.string().nullable().optional(),
+});
+export type AgentPlanStep = z.infer<typeof AgentPlanStepSchema>;
+
+export const AgentRunStatusSchema = z.enum([
+  'planning',
+  'running',
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+export type AgentRunStatus = z.infer<typeof AgentRunStatusSchema>;
+
+export const AgentRunSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  goal: z.string(),
+  status: AgentRunStatusSchema,
+  current_step_index: z.number(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  steps: z.array(AgentPlanStepSchema),
+  summary: z.string().nullable(),
+  error_code: z.string().nullable(),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type AgentRun = z.infer<typeof AgentRunSchema>;
+
+export const ApprovalRequestSchema = z.object({
+  id: z.string(),
+  run_id: z.string().nullable(),
+  step_id: z.string().nullable(),
+  tool_name: z.string(),
+  permission_tier: PermissionTierSchema,
+  summary: z.string(),
+  args: z.record(z.unknown()).default({}),
+  status: z.enum(['pending', 'approved', 'rejected']),
+  created_at: z.string(),
+  resolved_at: z.string().nullable(),
+});
+export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+
+export const DiscoveredAppSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  installed: z.boolean(),
+  executable_path: z.string().nullable(),
+});
+export type DiscoveredApp = z.infer<typeof DiscoveredAppSchema>;
+
+export const DesktopWindowSchema = z.object({
+  title: z.string(),
+  class_name: z.string(),
+  pid: z.number(),
+});
+export type DesktopWindow = z.infer<typeof DesktopWindowSchema>;
+
