@@ -33,43 +33,53 @@ export async function POST(request: Request) {
 
     for (const provider of order) {
       if (provider === 'gemini' && geminiKey) {
-        const model = 'gemini-2.5-flash';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            contents: messages.map((m) => ({
-              role: m.role === 'assistant' ? 'model' : 'user',
-              parts: [{ text: m.content }],
-            })),
-            generationConfig: { temperature: 0.4 },
-          }),
-        });
-        if (!res.ok) {
-          const detail = await res.text();
-          return NextResponse.json(
-            {
-              error_code: 'GEMINI_ERROR',
-              message: `Gemini API failed (${res.status}): ${detail.slice(0, 240)}`,
-              recoverable: true,
-            },
-            { status: 502 },
-          );
+        let lastErr = '';
+        for (const model of ['gemini-3.5-flash', 'gemini-3.5-flash-lite']) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              contents: messages.map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.content }],
+              })),
+              generationConfig: { temperature: 0.4 },
+            }),
+          });
+          if (res.status === 404 || res.status === 429) {
+            lastErr = `${model} (${res.status}): ${(await res.text()).slice(0, 180)}`;
+            continue;
+          }
+          if (!res.ok) {
+            const detail = await res.text();
+            return NextResponse.json(
+              {
+                error_code: 'GEMINI_ERROR',
+                message: `Gemini API failed (${res.status}): ${detail.slice(0, 240)}`,
+                recoverable: true,
+              },
+              { status: 502 },
+            );
+          }
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const content =
+            data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+          if (!content) {
+            return NextResponse.json(
+              { error_code: 'GEMINI_EMPTY', message: 'Gemini returned an empty reply.', recoverable: true },
+              { status: 502 },
+            );
+          }
+          return NextResponse.json({ content, provider: 'gemini', model });
         }
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const content =
-          data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
-        if (!content) {
-          return NextResponse.json(
-            { error_code: 'GEMINI_EMPTY', message: 'Gemini returned an empty reply.', recoverable: true },
-            { status: 502 },
-          );
-        }
-        return NextResponse.json({ content, provider: 'gemini', model });
+        return NextResponse.json(
+          { error_code: 'GEMINI_ERROR', message: `Gemini models failed: ${lastErr}`, recoverable: true },
+          { status: 502 },
+        );
       }
 
       if (provider === 'groq' && groqKey) {

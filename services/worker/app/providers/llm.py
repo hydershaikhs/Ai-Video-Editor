@@ -101,8 +101,6 @@ class ProviderRouter:
         return ChatResult(content=text, provider="ollama", model=self.settings.ollama_model)
 
     async def _call_gemini(self, messages: list[dict[str, str]]) -> ChatResult:
-        model = "gemini-2.5-flash"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         contents = [
             {
                 "role": "model" if m["role"] == "assistant" else "user",
@@ -115,28 +113,36 @@ class ProviderRouter:
             "contents": contents,
             "generationConfig": {"temperature": 0.4},
         }
-        try:
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                res = await client.post(
-                    url,
-                    params={"key": self.settings.gemini_api_key},
-                    json=payload,
-                )
-        except Exception as exc:
-            raise WorkerError("GEMINI_UNREACHABLE", f"Gemini request failed: {exc}", status_code=502) from exc
+        last_err = ""
+        for model in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    res = await client.post(
+                        url,
+                        params={"key": self.settings.gemini_api_key},
+                        json=payload,
+                    )
+            except Exception as exc:
+                raise WorkerError("GEMINI_UNREACHABLE", f"Gemini request failed: {exc}", status_code=502) from exc
 
-        if res.status_code != 200:
-            raise WorkerError(
-                "GEMINI_ERROR",
-                f"Gemini API returned HTTP {res.status_code}: {res.text[:300]}",
-                status_code=502,
-            )
-        data = res.json()
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        text = "".join(str(p.get("text", "")) for p in parts).strip()
-        if not text:
-            raise WorkerError("GEMINI_EMPTY_RESPONSE", "Gemini returned an empty response.", status_code=502)
-        return ChatResult(content=text, provider="gemini", model=model)
+            if res.status_code in (404, 429):
+                last_err = f"{model}: HTTP {res.status_code} {res.text[:200]}"
+                continue
+            if res.status_code != 200:
+                raise WorkerError(
+                    "GEMINI_ERROR",
+                    f"Gemini API returned HTTP {res.status_code}: {res.text[:300]}",
+                    status_code=502,
+                )
+            data = res.json()
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            text = "".join(str(p.get("text", "")) for p in parts).strip()
+            if not text:
+                raise WorkerError("GEMINI_EMPTY_RESPONSE", "Gemini returned an empty response.", status_code=502)
+            return ChatResult(content=text, provider="gemini", model=model)
+
+        raise WorkerError("GEMINI_ERROR", f"Gemini models unavailable: {last_err}", status_code=502)
 
     async def _call_groq(self, messages: list[dict[str, str]]) -> ChatResult:
         model = "llama-3.3-70b-versatile"
