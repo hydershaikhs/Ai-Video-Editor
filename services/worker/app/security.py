@@ -191,7 +191,9 @@ class OriginValidationMiddleware(BaseHTTPMiddleware):
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Credentials"] = "false"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Bootstrap-Secret"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+            if request.headers.get("access-control-request-private-network", "").lower() == "true":
+                response.headers["Access-Control-Allow-Private-Network"] = "true"
         return response
 
 

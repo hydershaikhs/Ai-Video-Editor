@@ -30,7 +30,7 @@ class Settings(BaseSettings):
         default=(
             "http://localhost:3000,http://127.0.0.1:3000,"
             "http://tauri.localhost,https://tauri.localhost,tauri://localhost,"
-            "https://aivideoeditor-kappa.vercel.app"
+            "https://hyder-ai-agent.vercel.app"
         ),
         alias="WORKER_ALLOWED_ORIGINS",
     )
