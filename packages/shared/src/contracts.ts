@@ -16,7 +16,8 @@ export const WorkerHealthSchema = z.object({
   capabilities: z.object({
     ffmpeg: z.boolean(),
     ffprobe: z.boolean(),
-    blender: z.boolean(),
+    webgl_view3: z.boolean().default(true),
+    remotion: z.boolean().default(true),
     ollama: z.boolean(),
     whisper_cpp: z.boolean(),
     gemini_configured: z.boolean(),

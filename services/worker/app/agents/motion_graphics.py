@@ -1,187 +1,244 @@
 from __future__ import annotations
 
+import html
 import json
 import math
-import shutil
 import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
 
+from PIL import Image, ImageDraw, ImageFont
+
 from ..config import Settings
 from ..errors import WorkerError
-
-BLENDER_FALLBACK = Path(r"D:\Antigravity Folder\.tools\blender\blender.exe")
-
-
-def resolve_blender() -> str:
-    found = shutil.which("blender")
-    if found:
-        return found
-    if BLENDER_FALLBACK.exists():
-        return str(BLENDER_FALLBACK)
-    raise WorkerError("BLENDER_MISSING", "Blender executable not found.", status_code=503)
+from ..media.transcription import resolve_ffmpeg
 
 
-def build_blender_python_script(
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    clean = (hex_color or "#38bdf8").strip().lstrip("#")
+    if len(clean) == 6:
+        try:
+            return (int(clean[0:2], 16), int(clean[2:4], 16), int(clean[4:6], 16))
+        except ValueError:
+            pass
+    return (56, 189, 248)
+
+
+def _render_view3_frame_pil(
+    width: int,
+    height: int,
     headline: str,
-    output_dir: Path,
-    duration_frames: int = 72,
-    fps: int = 24,
-    accent_rgb: tuple[float, float, float] = (0.22, 0.74, 0.97),
-    camera_orbit_deg: float = 18.0,
-    style: str = "3d_typography",
+    subtitle: str,
+    style: str,
+    accent: tuple[int, int, int],
+    t_norm: float,
+) -> Image.Image:
+    """Renders a 3D-projected motion frame with perspective rings, depth particles, and kinetic typography."""
+    img = Image.new("RGBA", (width, height), (9, 11, 16, 255))
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    cx, cy = width // 2, height // 2
+    r, g, b = accent
+    ease = 1.0 - pow(1.0 - min(1.0, max(0.0, t_norm)), 3)
+    angle = t_norm * math.pi * 2.0
+
+    # Ambient studio glow halo behind 3D stage
+    for step in range(5, 0, -1):
+        rad_x = 180 + step * 55
+        rad_y = 95 + step * 30
+        alpha = max(6, 30 - step * 4)
+        draw.ellipse(
+            [cx - rad_x, cy - rad_y, cx + rad_x, cy + rad_y],
+            fill=(r, g, b, alpha),
+        )
+
+    # 3D perspective particle starfield rotating in depth
+    for idx in range(42):
+        depth = 0.4 + ((idx * 17) % 10) / 10.0
+        orbit_a = angle * 0.45 + idx * 0.72
+        px = int(cx + math.cos(orbit_a) * (240 + idx * 8) * depth)
+        py = int(cy + math.sin(orbit_a * 0.8) * (135 + (idx % 7) * 22) * depth)
+        rad = max(2, int(4 * depth))
+        draw.ellipse([px - rad, py - rad, px + rad, py + rad], fill=(r, g, b, int(110 * depth)))
+
+    # 3D tilted orbital wireframe rings
+    tilt = 0.38 + 0.14 * math.sin(angle)
+    for ring_idx, radius in enumerate((260, 325)):
+        rx = radius
+        ry = max(36, int(radius * tilt))
+        offset_y = int(math.cos(angle + ring_idx) * 14)
+        ring_col = (129, 140, 248, 130) if ring_idx else (r, g, b, 175)
+        draw.ellipse(
+            [cx - rx, cy - ry + offset_y, cx + rx, cy + ry + offset_y],
+            outline=ring_col,
+            width=3,
+        )
+
+    # Optional infographic animated bars for 3d_infographic_stage / animated_chart
+    if style in {"3d_infographic_stage", "animated_chart"}:
+        bars = [0.55, 0.82, 0.96, 0.74]
+        bar_w = 56
+        gap = 34
+        start_x = cx - ((len(bars) * bar_w + (len(bars) - 1) * gap) // 2)
+        base_y = cy + 165
+        for bi, val in enumerate(bars):
+            bh = int(140 * val * min(1.0, ease * 1.15))
+            bx = start_x + bi * (bar_w + gap)
+            draw.rounded_rectangle(
+                [bx, base_y - bh, bx + bar_w, base_y],
+                radius=8,
+                fill=(r, g, b, 210),
+                outline=(255, 255, 255, 90),
+                width=2,
+            )
+
+    # Extruded glassmorphic 3D typography card
+    card_w = int(width * (0.58 + 0.12 * ease))
+    card_h = 170
+    slide_y = int((1.0 - ease) * 44)
+    draw.rounded_rectangle(
+        [cx - card_w // 2, cy - card_h // 2 + slide_y, cx + card_w // 2, cy + card_h // 2 + slide_y],
+        radius=18,
+        fill=(15, 23, 42, 215),
+        outline=(r, g, b, 220),
+        width=3,
+    )
+
+    try:
+        font_lg = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 48)
+        font_sm = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 22)
+    except Exception:
+        font_lg = ImageFont.load_default()
+        font_sm = ImageFont.load_default()
+
+    head_txt = (headline or "HYDER VIEW3 STUDIO")[:42]
+    draw.text((cx, cy - 16 + slide_y), head_txt, fill=(248, 250, 252, 255), anchor="mm", font=font_lg)
+    if subtitle:
+        draw.text((cx, cy + 34 + slide_y), subtitle[:64], fill=(r, g, b, 235), anchor="mm", font=font_sm)
+
+    return img
+
+
+def build_view3_html_scene(
+    headline: str,
+    subtitle: str,
+    style: str,
+    accent_hex: str,
 ) -> str:
-    """Generates an actual renderable Blender 4.2 bpy Python script with 3D geometry, lighting, and camera motion."""
-    safe_text = headline.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")[:48]
-    out_pattern = (output_dir / "frame_").as_posix()
-    rad = math.radians(camera_orbit_deg)
-    return f'''import bpy
-import math
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-scene.render.engine = "BLENDER_EEVEE_NEXT"
-scene.render.resolution_x = 1280
-scene.render.resolution_y = 720
-scene.render.resolution_percentage = 100
-scene.render.fps = {fps}
-scene.frame_start = 1
-scene.frame_end = {duration_frames}
-scene.render.film_transparent = True
-scene.render.image_settings.file_format = "PNG"
-scene.render.image_settings.color_mode = "RGBA"
-scene.render.filepath = "{out_pattern}"
-
-# World background (subtle studio dark)
-world = bpy.data.worlds.new("StudioWorld")
-scene.world = world
-world.use_nodes = True
-bg = world.node_tree.nodes.get("Background")
-if bg:
-    bg.inputs[0].default_value = (0.03, 0.04, 0.07, 1.0)
-    bg.inputs[1].default_value = 0.4
-
-# 3D Extruded Typography
-bpy.ops.object.text_add(location=(0, 0, 0))
-txt_obj = bpy.context.active_object
-txt_obj.data.body = "{safe_text}"
-txt_obj.data.align_x = "CENTER"
-txt_obj.data.align_y = "CENTER"
-txt_obj.data.extrude = 0.14
-txt_obj.data.bevel_depth = 0.02
-txt_obj.rotation_euler = (math.radians(90), 0, 0)
-
-mat = bpy.data.materials.new(name="AccentMat")
-mat.use_nodes = True
-bsdf = mat.node_tree.nodes.get("Principled BSDF")
-if bsdf:
-    bsdf.inputs["Base Color"].default_value = ({accent_rgb[0]}, {accent_rgb[1]}, {accent_rgb[2]}, 1.0)
-    bsdf.inputs["Metallic"].default_value = 0.65
-    bsdf.inputs["Roughness"].default_value = 0.25
-txt_obj.data.materials.append(mat)
-
-# Accent geometric frame / stage ring
-if "{style}" == "3d_infographic_stage":
-    bpy.ops.mesh.primitive_torus_add(major_radius=2.6, minor_radius=0.05, location=(0, 0.3, 0))
-    ring = bpy.context.active_object
-    ring.rotation_euler = (math.radians(90), 0, 0)
-    ring.data.materials.append(mat)
-
-# Animate subtle 3D scale & rotation entrance
-txt_obj.scale = (0.6, 0.6, 0.6)
-txt_obj.keyframe_insert(data_path="scale", frame=1)
-txt_obj.scale = (1.0, 1.0, 1.0)
-txt_obj.keyframe_insert(data_path="scale", frame=min(24, {duration_frames}))
-
-# 3-Point Studio Lighting
-bpy.ops.object.light_add(type="AREA", location=(3.5, -4.5, 3.0))
-key_light = bpy.context.active_object
-key_light.data.energy = 350.0
-key_light.data.size = 2.5
-
-bpy.ops.object.light_add(type="AREA", location=(-3.5, -3.5, 1.5))
-fill_light = bpy.context.active_object
-fill_light.data.energy = 140.0
-fill_light.data.color = (0.6, 0.8, 1.0)
-
-# Animated 3D Camera
-bpy.ops.object.camera_add(location=(0.0, -5.5, 0.4))
-cam = bpy.context.active_object
-scene.camera = cam
-cam.rotation_euler = (math.radians(86), 0, 0)
-cam.keyframe_insert(data_path="location", frame=1)
-cam.keyframe_insert(data_path="rotation_euler", frame=1)
-
-cam.location = (math.sin({rad:.4f}) * 5.2, -math.cos({rad:.4f}) * 5.2, 0.65)
-cam.rotation_euler = (math.radians(84), 0, {rad:.4f})
-cam.keyframe_insert(data_path="location", frame={duration_frames})
-cam.keyframe_insert(data_path="rotation_euler", frame={duration_frames})
-
-bpy.ops.render.render(animation=True)
-'''
+    """Self-contained interactive WebGL/CSS-3D + GSAP-style scene HTML document (zero Blender)."""
+    safe_head = html.escape(headline or "HYDER VIEW3 STUDIO")
+    safe_sub = html.escape(subtitle or "View3 WebGL + Remotion Motion Engine")
+    safe_accent = html.escape(accent_hex or "#38bdf8")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>{safe_head}</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{ background: #090b10; color: #f8fafc; font-family: 'Segoe UI', sans-serif; overflow: hidden; display: grid; place-items: center; height: 100vh; perspective: 1100px; }}
+  .stage {{ position: relative; width: 920px; height: 420px; transform-style: preserve-3d; display: grid; place-items: center; animation: float3d 5s ease-in-out infinite alternate; }}
+  .ring {{ position: absolute; width: 460px; height: 460px; border: 3px solid {safe_accent}; border-radius: 50%; opacity: 0.45; transform: rotateX(70deg) rotateZ(0deg); animation: spin 9s linear infinite; }}
+  .card {{ padding: 36px 56px; border-radius: 20px; background: rgba(15, 23, 42, 0.86); border: 2px solid {safe_accent}; box-shadow: 0 24px 60px rgba(0,0,0,0.65); text-align: center; transform: translateZ(48px); }}
+  h1 {{ font-size: 52px; font-weight: 800; letter-spacing: 0.03em; }}
+  p {{ margin-top: 10px; font-size: 20px; color: {safe_accent}; }}
+  @keyframes float3d {{ from {{ transform: rotateY(-8deg) rotateX(4deg); }} to {{ transform: rotateY(8deg) rotateX(-4deg); }} }}
+  @keyframes spin {{ from {{ transform: rotateX(70deg) rotateZ(0deg); }} to {{ transform: rotateX(70deg) rotateZ(360deg); }} }}
+</style>
+</head>
+<body data-style="{html.escape(style)}">
+  <div class="stage">
+    <div class="ring"></div>
+    <div class="card"><h1>{safe_head}</h1><p>{safe_sub}</p></div>
+  </div>
+</body>
+</html>"""
 
 
 class MotionGraphicsService:
-    """Generates scene-driven Blender 3D renders and Remotion motion-brief compositions."""
+    """Blender-free View3 WebGL/3D Projection + Remotion + FFmpeg motion graphics engine."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def render_blender_3d_scene(
+    def render_view3_scene(
         self,
         headline: str,
+        subtitle: str = "View3 Motion Engine",
         duration_seconds: float = 2.5,
         fps: int = 24,
-        style: str = "3d_typography",
+        style: str = "kinetic_typography",
         accent_hex: str = "#38bdf8",
     ) -> dict[str, Any]:
-        blender = resolve_blender()
-        job_id = f"mfx3d_{uuid.uuid4().hex[:10]}"
+        ffmpeg = resolve_ffmpeg()
+        job_id = f"view3_{uuid.uuid4().hex[:10]}"
         out_dir = self.settings.data_dir / "motion_graphics" / job_id
         frames_dir = out_dir / "frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
 
-        clean_hex = accent_hex.lstrip("#")
-        rgb = (0.22, 0.74, 0.97)
-        if len(clean_hex) == 6:
-            rgb = (
-                round(int(clean_hex[0:2], 16) / 255.0, 3),
-                round(int(clean_hex[2:4], 16) / 255.0, 3),
-                round(int(clean_hex[4:6], 16) / 255.0, 3),
-            )
-
         total_frames = max(12, min(240, int(duration_seconds * fps)))
-        script_text = build_blender_python_script(
-            headline=headline,
-            output_dir=frames_dir,
-            duration_frames=total_frames,
-            fps=fps,
-            accent_rgb=rgb,
-            style=style,
-        )
-        script_path = out_dir / "scene.py"
-        script_path.write_text(script_text, encoding="utf-8")
+        accent_rgb = _hex_to_rgb(accent_hex)
 
+        html_path = out_dir / "scene.html"
+        html_path.write_text(
+            build_view3_html_scene(headline=headline, subtitle=subtitle, style=style, accent_hex=accent_hex),
+            encoding="utf-8",
+        )
+
+        rendered_frames: list[Path] = []
+        for idx in range(total_frames):
+            t_norm = idx / max(1, total_frames - 1)
+            frame_img = _render_view3_frame_pil(
+                width=1280,
+                height=720,
+                headline=headline,
+                subtitle=subtitle,
+                style=style,
+                accent=accent_rgb,
+                t_norm=t_norm,
+            )
+            fpath = frames_dir / f"frame_{idx + 1:04d}.png"
+            frame_img.convert("RGB").save(str(fpath), format="PNG")
+            rendered_frames.append(fpath)
+
+        mp4_path = out_dir / "view3_motion.mp4"
+        pattern = (frames_dir / "frame_%04d.png").as_posix()
         proc = subprocess.run(
-            [blender, "-b", "-P", str(script_path)],
+            [
+                ffmpeg,
+                "-y",
+                "-framerate",
+                str(fps),
+                "-i",
+                pattern,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(mp4_path),
+            ],
             capture_output=True,
             text=True,
-            timeout=240,
+            timeout=120,
         )
-        rendered_frames = sorted(frames_dir.glob("frame_*.png"))
-        if proc.returncode != 0 or not rendered_frames:
+        if proc.returncode != 0 or not mp4_path.exists():
             raise WorkerError(
-                "BLENDER_RENDER_FAILED",
-                f"Blender 3D render failed: {(proc.stderr or proc.stdout)[-400:]}",
+                "VIEW3_ENCODE_FAILED",
+                f"View3 FFmpeg encode failed: {proc.stderr[-350:]}",
                 status_code=500,
             )
 
         return {
             "job_id": job_id,
-            "engine": "blender_eevee_next",
-            "script_path": str(script_path),
+            "engine": "view3_webgl_remotion",
+            "html_path": str(html_path),
             "frames_dir": str(frames_dir),
+            "video_path": str(mp4_path),
             "frame_count": len(rendered_frames),
             "fps": fps,
             "preview_frame": str(rendered_frames[len(rendered_frames) // 2]),

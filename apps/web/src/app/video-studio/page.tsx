@@ -29,13 +29,19 @@ export default function VideoStudioPage() {
   const [storyboards, setStoryboards] = useState<Storyboard[]>([]);
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [musicAssets, setMusicAssets] = useState<MediaLibraryItem[]>([]);
+  const [sfxAssets, setSfxAssets] = useState<MediaLibraryItem[]>([]);
   const [renders, setRenders] = useState<RenderJob[]>([]);
 
   const [storyboardId, setStoryboardId] = useState('');
   const [sourceFileId, setSourceFileId] = useState('');
   const [musicId, setMusicId] = useState('');
+  const [sfxId, setSfxId] = useState('');
   const [musicVolume, setMusicVolume] = useState(0.18);
   const [colorGrade, setColorGrade] = useState<'cinematic' | 'crisp' | 'warm' | 'natural'>('cinematic');
+  const [captionStyle, setCaptionStyle] = useState<
+    'kinetic_highlight' | 'roman_urdu_creator' | 'bold_hook' | 'clean_minimal'
+  >('kinetic_highlight');
+  const [captionPosition, setCaptionPosition] = useState<'bottom' | 'top' | 'center_safe'>('bottom');
 
   const [rendering, setRendering] = useState(false);
   const [rerunningQc, setRerunningQc] = useState(false);
@@ -46,15 +52,17 @@ export default function VideoStudioPage() {
   const refresh = useCallback(async () => {
     if (!isPaired || !sessionToken) return;
     try {
-      const [sbs, fls, mus, rns] = await Promise.all([
+      const [sbs, fls, mus, sfxList, rns] = await Promise.all([
         fetchStoryboards(workerUrl, sessionToken, projectId),
         fetchFiles(workerUrl, sessionToken, projectId),
         searchLibrary(workerUrl, sessionToken, '', 'music'),
+        searchLibrary(workerUrl, sessionToken, '', 'sfx'),
         fetchRenderJobs(workerUrl, sessionToken, projectId),
       ]);
       setStoryboards(sbs);
       setFiles(fls);
       setMusicAssets(mus);
+      setSfxAssets(sfxList);
       setRenders(rns);
       if (!storyboardId && sbs.length > 0) setStoryboardId(sbs[0].id);
       if (!sourceFileId && fls.length > 0) setSourceFileId(fls[0].id);
@@ -91,6 +99,9 @@ export default function VideoStudioPage() {
         music_library_id: musicId || null,
         music_volume: musicVolume,
         color_grade: colorGrade,
+        caption_style: captionStyle,
+        caption_position: captionPosition,
+        sfx_library_id: sfxId || null,
       });
       await refresh();
       await loadVideoPlayer(job);
@@ -220,6 +231,57 @@ export default function VideoStudioPage() {
                   <option value="crisp">Crisp Unsharp</option>
                   <option value="warm">Warm Creator</option>
                   <option value="natural">Natural Neutral</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Caption Style</span>
+                <select
+                  value={captionStyle}
+                  onChange={(e) =>
+                    setCaptionStyle(
+                      e.target.value as
+                        | 'kinetic_highlight'
+                        | 'roman_urdu_creator'
+                        | 'bold_hook'
+                        | 'clean_minimal',
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+                >
+                  <option value="kinetic_highlight">Kinetic Word Highlight</option>
+                  <option value="roman_urdu_creator">Roman Urdu / Hindi Bold</option>
+                  <option value="bold_hook">Bold Hook Headline</option>
+                  <option value="clean_minimal">Minimal Documentary</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Caption Safe Position</span>
+                <select
+                  value={captionPosition}
+                  onChange={(e) => setCaptionPosition(e.target.value as 'bottom' | 'top' | 'center_safe')}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+                >
+                  <option value="bottom">Bottom Safe</option>
+                  <option value="top">Top Face-Clear</option>
+                  <option value="center_safe">Center Focus</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Sound Design SFX Overlay</span>
+                <select
+                  value={sfxId}
+                  onChange={(e) => setSfxId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+                >
+                  <option value="">No SFX Layer</option>
+                  {sfxAssets.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.filename}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>

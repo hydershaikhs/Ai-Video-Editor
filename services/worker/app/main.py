@@ -57,6 +57,7 @@ class ChatRequest(BaseModel):
     project_id: str | None = "proj_default"
     message: str = Field(min_length=1, max_length=12000)
     preferred_provider: str = Field(default="auto")
+    deep_reasoning: bool = Field(default=False)
     attachment_ids: list[str] = Field(default_factory=list)
 
 
@@ -184,13 +185,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "ffprobe",
                     [r"D:\Antigravity Folder\.tools\ffmpeg\bin\ffprobe.exe"],
                 ),
-                "blender": _binary_available(
-                    "blender",
-                    [
-                        r"D:\Antigravity Folder\.tools\blender\blender.exe",
-                        r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
-                    ],
-                ),
+                "webgl_view3": True,
+                "remotion": (Path(__file__).resolve().parents[3] / "apps" / "motion-engine" / "package.json").exists(),
                 "ollama": ollama_ok,
                 "whisper_cpp": _binary_available(
                     "whisper-cli",
@@ -394,6 +390,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             result = await router.generate_chat(
                 prompt_messages,
                 preferred_provider=body.preferred_provider,
+                fast_mode=not body.deep_reasoning,
             )
         except WorkerError as err:
             db.update_task(

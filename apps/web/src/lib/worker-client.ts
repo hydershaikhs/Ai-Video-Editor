@@ -215,6 +215,7 @@ export async function sendWorkerChat(
     project_id: string;
     message: string;
     preferred_provider: string;
+    deep_reasoning?: boolean;
     attachment_ids: string[];
   },
 ): Promise<{ user_message: ChatMessage; assistant_message: ChatMessage; task: TaskRecord }> {
@@ -245,6 +246,7 @@ export async function recordWorkerChatTurn(
 export async function sendWebServerChat(payload: {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   preferred_provider: string;
+  deep_reasoning?: boolean;
 }): Promise<{ content: string; provider: string; model: string }> {
   const res = await fetch('/api/chat', {
     method: 'POST',
@@ -253,6 +255,49 @@ export async function sendWebServerChat(payload: {
   });
   if (!res.ok) throw await parseErrorResponse(res);
   return (await res.json()) as { content: string; provider: string; model: string };
+}
+
+export async function analyzeWebsiteCloud(payload: {
+  url: string;
+  goal?: string;
+  language?: string;
+}): Promise<{ extracted: Record<string, unknown>; ad_strategy: Record<string, unknown> | null }> {
+  const res = await fetch('/api/cloud/analyze-site', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await parseErrorResponse(res);
+  return (await res.json()) as {
+    extracted: Record<string, unknown>;
+    ad_strategy: Record<string, unknown> | null;
+  };
+}
+
+export async function generateStoryboardCloud(payload: {
+  title: string;
+  creative_brief: string;
+  script?: string;
+}): Promise<{
+  title: string;
+  storytelling_arc: string;
+  scenes: Array<Record<string, unknown>>;
+  provider: string;
+  model: string;
+}> {
+  const res = await fetch('/api/cloud/storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await parseErrorResponse(res);
+  return (await res.json()) as {
+    title: string;
+    storytelling_arc: string;
+    scenes: Array<Record<string, unknown>>;
+    provider: string;
+    model: string;
+  };
 }
 
 export async function uploadFileToWorker(
@@ -697,14 +742,21 @@ export function fetchVoiceAudioBlobUrl(
   return authedBlobUrl(workerUrl, token, `/v1/studio/voice/jobs/${encodeURIComponent(jobId)}/audio/${variant}`);
 }
 
-export async function renderBlender3D(
+export async function renderView3Motion(
   workerUrl: string,
   token: string,
-  payload: { headline: string; duration_seconds: number; fps: number; style: string; accent_hex: string },
-): Promise<{ job_id: string; engine: string; frame_count: number; fps: number; script_path: string }> {
+  payload: {
+    headline: string;
+    subtitle?: string;
+    duration_seconds: number;
+    fps: number;
+    style: string;
+    accent_hex: string;
+  },
+): Promise<{ job_id: string; engine: string; frame_count: number; fps: number; video_path: string }> {
   const data = await authedJson<{
-    motion_job: { job_id: string; engine: string; frame_count: number; fps: number; script_path: string };
-  }>(workerUrl, token, '/v1/studio/motion/blender', {
+    motion_job: { job_id: string; engine: string; frame_count: number; fps: number; video_path: string };
+  }>(workerUrl, token, '/v1/studio/motion/view3', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -719,6 +771,14 @@ export function fetchMotionPreviewBlobUrl(
   return authedBlobUrl(workerUrl, token, `/v1/studio/motion/${encodeURIComponent(jobId)}/preview`);
 }
 
+export function fetchMotionVideoBlobUrl(
+  workerUrl: string,
+  token: string,
+  jobId: string,
+): Promise<string> {
+  return authedBlobUrl(workerUrl, token, `/v1/studio/motion/${encodeURIComponent(jobId)}/video`);
+}
+
 export async function renderVideoFromStoryboard(
   workerUrl: string,
   token: string,
@@ -728,6 +788,9 @@ export async function renderVideoFromStoryboard(
     music_library_id?: string | null;
     music_volume?: number;
     color_grade?: 'cinematic' | 'crisp' | 'warm' | 'natural';
+    caption_style?: 'kinetic_highlight' | 'roman_urdu_creator' | 'bold_hook' | 'clean_minimal';
+    caption_position?: 'bottom' | 'top' | 'center_safe';
+    sfx_library_id?: string | null;
   },
 ): Promise<RenderJob> {
   const data = await authedJson<{ render_job: RenderJob }>(

@@ -1,42 +1,70 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Box, Clapperboard, Sparkles, Code2, ChevronDown } from 'lucide-react';
+import { Box, Clapperboard, Sparkles, Code2, Download } from 'lucide-react';
 import { ThreePreview } from '@/components/ThreePreview';
 import { useStudio } from '@/components/StudioContext';
 import {
   fetchMotionPreviewBlobUrl,
+  fetchMotionVideoBlobUrl,
   generateRemotionBrief,
-  renderBlender3D,
+  renderView3Motion,
 } from '@/lib/worker-client';
 
 export default function MotionGraphicsPage() {
   const { isPaired, workerUrl, sessionToken } = useStudio();
 
   const [headline, setHeadline] = useState('HYDER AI STUDIO');
-  const [subheadline, setSubheadline] = useState('Premiere Pro + Remotion + Three.js Motion Engine');
+  const [subheadline, setSubheadline] = useState('View3 WebGL + Remotion Motion Engine');
   const [styleMode, setStyleMode] = useState('kinetic_typography');
   const [accentHex, setAccentHex] = useState('#38bdf8');
-  const [durationSec, setDurationSec] = useState(4);
+  const [durationSec, setDurationSec] = useState(3);
   const [fps, setFps] = useState(24);
 
-  const [generatingBrief, setGeneratingBrief] = useState(false);
-  const [remotionBrief, setRemotionBrief] = useState<Record<string, unknown> | null>(null);
-
-  const [showOptionalBlender, setShowOptionalBlender] = useState(false);
-  const [renderingBlender, setRenderingBlender] = useState(false);
-  const [blenderJob, setBlenderJob] = useState<{
+  const [renderingView3, setRenderingView3] = useState(false);
+  const [view3Job, setView3Job] = useState<{
     job_id: string;
     engine: string;
     frame_count: number;
     fps: number;
-    script_path: string;
+    video_path: string;
   } | null>(null);
   const [previewPngUrl, setPreviewPngUrl] = useState<string | null>(null);
+  const [motionVideoUrl, setMotionVideoUrl] = useState<string | null>(null);
+
+  const [generatingBrief, setGeneratingBrief] = useState(false);
+  const [remotionBrief, setRemotionBrief] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const handleBuildRemotionBrief = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const handleRenderView3 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionToken) return;
+    setRenderingView3(true);
+    setError(null);
+    try {
+      const res = await renderView3Motion(workerUrl, sessionToken, {
+        headline,
+        subtitle: subheadline,
+        duration_seconds: Math.min(12, Math.max(1, durationSec)),
+        fps,
+        style: styleMode,
+        accent_hex: accentHex,
+      });
+      setView3Job(res);
+      const [pngUrl, vidUrl] = await Promise.all([
+        fetchMotionPreviewBlobUrl(workerUrl, sessionToken, res.job_id),
+        fetchMotionVideoBlobUrl(workerUrl, sessionToken, res.job_id),
+      ]);
+      setPreviewPngUrl(pngUrl);
+      setMotionVideoUrl(vidUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'View3 motion render failed');
+    } finally {
+      setRenderingView3(false);
+    }
+  };
+
+  const handleBuildRemotionBrief = async () => {
     if (!sessionToken) return;
     setGeneratingBrief(true);
     setError(null);
@@ -56,37 +84,15 @@ export default function MotionGraphicsPage() {
     }
   };
 
-  const handleRenderBlender = async () => {
-    if (!sessionToken) return;
-    setRenderingBlender(true);
-    setError(null);
-    try {
-      const res = await renderBlender3D(workerUrl, sessionToken, {
-        headline,
-        duration_seconds: Math.min(10, Math.max(1, durationSec)),
-        fps,
-        style: styleMode,
-        accent_hex: accentHex,
-      });
-      setBlenderJob(res);
-      const pngUrl = await fetchMotionPreviewBlobUrl(workerUrl, sessionToken, res.job_id);
-      setPreviewPngUrl(pngUrl);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Blender 3D render failed');
-    } finally {
-      setRenderingBlender(false);
-    }
-  };
-
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div>
         <h1 className="text-xl font-semibold text-white flex items-center gap-2">
           <Box className="h-5 w-5 text-blue-400" />
-          Motion Graphics Engine (Three.js + Remotion + FFmpeg)
+          View3 3D Motion Graphics (Three.js + WebGL + Remotion + FFmpeg)
         </h1>
         <p className="mt-1 text-xs text-slate-400">
-          Programmatic kinetic typography, animated infographics, and interactive Three.js 3D overlays without needing Blender—plus optional local 3D scene rendering when needed.
+          Zero-Blender programmatic 3D & kinetic motion graphics: interactive Three.js WebGL camera viewport, instant local 3D MP4 clip rendering, and Remotion scene creative briefs.
         </p>
       </div>
 
@@ -98,15 +104,15 @@ export default function MotionGraphicsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <form
-          onSubmit={(e) => void handleBuildRemotionBrief(e)}
+          onSubmit={(e) => void handleRenderView3(e)}
           className="rounded-xl border border-slate-800 bg-[#10131c] p-4 space-y-3"
         >
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
             <Clapperboard className="h-4 w-4 text-blue-400" />
-            Motion Creative Brief
+            View3 Creative Motion Brief
           </div>
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Headline Text</span>
+            <span className="text-[11px] text-slate-400">3D Headline Text</span>
             <input
               type="text"
               required
@@ -126,16 +132,16 @@ export default function MotionGraphicsPage() {
           </label>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Motion Preset</span>
+              <span className="text-[11px] text-slate-400">View3 Preset</span>
               <select
                 value={styleMode}
                 onChange={(e) => setStyleMode(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-2.5 py-2 text-xs text-white"
               >
-                <option value="kinetic_typography">Kinetic Typography</option>
+                <option value="kinetic_typography">Kinetic 3D Typography</option>
                 <option value="3d_infographic_stage">3D Infographic Stage</option>
-                <option value="lower_third_callout">Lower-Third Callout</option>
                 <option value="animated_chart">Animated Stat Chart</option>
+                <option value="lower_third_callout">Lower-Third Callout</option>
               </select>
             </label>
             <label className="block space-y-1">
@@ -143,7 +149,7 @@ export default function MotionGraphicsPage() {
               <input
                 type="number"
                 min={1}
-                max={30}
+                max={12}
                 value={durationSec}
                 onChange={(e) => setDurationSec(Number(e.target.value))}
                 className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
@@ -162,31 +168,90 @@ export default function MotionGraphicsPage() {
               </div>
             </label>
           </div>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-400">Frame Rate (FPS)</span>
+            <select
+              value={fps}
+              onChange={(e) => setFps(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-2.5 py-2 text-xs text-white"
+            >
+              <option value={24}>24 fps (Cinema)</option>
+              <option value={30}>30 fps (Web / YouTube)</option>
+            </select>
+          </label>
 
           <div className="flex flex-wrap gap-2 pt-2">
             <button
               type="submit"
-              disabled={!isPaired || generatingBrief}
+              disabled={!isPaired || renderingView3}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
             >
+              <Sparkles className="h-3.5 w-3.5" />
+              {renderingView3 ? 'Rendering View3 MP4...' : 'Render View3 Motion MP4'}
+            </button>
+            <button
+              type="button"
+              disabled={!isPaired || generatingBrief}
+              onClick={() => void handleBuildRemotionBrief()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            >
               <Code2 className="h-3.5 w-3.5" />
-              {generatingBrief ? 'Generating Remotion Brief...' : 'Generate Remotion Scene Brief'}
+              {generatingBrief ? 'Generating Brief...' : 'Generate Remotion Scene Brief'}
             </button>
           </div>
           {!isPaired && (
             <p className="text-[11px] text-amber-300">
-              Interactive Three.js WebGL preview works live; pair your local worker in Settings to generate Remotion motion specs.
+              Interactive Three.js WebGL preview works live in-browser right now; pair your local worker in Settings to export View3 MP4 clips to disk.
             </p>
           )}
         </form>
 
         <div className="space-y-3">
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Interactive Three.js WebGL Viewport
+            Interactive View3 Three.js Viewport
           </div>
           <ThreePreview headline={headline} accentHex={accentHex} styleMode={styleMode} />
         </div>
       </div>
+
+      {view3Job && (
+        <div className="rounded-xl border border-emerald-500/30 bg-[#10131c] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="font-semibold text-emerald-300">
+              View3 Render Complete · {view3Job.engine} ({view3Job.frame_count} frames @ {view3Job.fps} fps)
+            </div>
+            {motionVideoUrl && (
+              <a
+                href={motionVideoUrl}
+                download={`${view3Job.job_id}.mp4`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-200 hover:bg-slate-700"
+              >
+                <Download className="h-3.5 w-3.5" /> Download Motion MP4
+              </a>
+            )}
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {motionVideoUrl && (
+              <video
+                controls
+                loop
+                src={motionVideoUrl}
+                className="w-full rounded-lg border border-slate-800 bg-black"
+              />
+            )}
+            {previewPngUrl && (
+              <div className="overflow-hidden rounded-lg border border-slate-800 bg-black flex items-center justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewPngUrl}
+                  alt={`Rendered View3 frame for ${view3Job.job_id}`}
+                  className="max-h-[300px] object-contain"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {remotionBrief && (
         <div className="rounded-xl border border-slate-800 bg-[#10131c] p-4 space-y-2">
@@ -198,55 +263,6 @@ export default function MotionGraphicsPage() {
           </pre>
         </div>
       )}
-
-      {/* Optional Blender Section (collapsed by default) */}
-      <div className="rounded-xl border border-slate-800 bg-[#10131c] p-4">
-        <button
-          type="button"
-          onClick={() => setShowOptionalBlender((prev) => !prev)}
-          className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-400 hover:text-slate-200"
-        >
-          <span>Optional Headless 3D Engine (Blender 4.2 — Only if you want local 3D PNG sequences)</span>
-          <ChevronDown className={`h-4 w-4 transition ${showOptionalBlender ? 'rotate-180' : ''}`} />
-        </button>
-        {showOptionalBlender && (
-          <div className="mt-4 space-y-3 border-t border-slate-800 pt-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <select
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-[#0c0f17] px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value={12}>12 fps</option>
-                <option value={24}>24 fps</option>
-                <option value={30}>30 fps</option>
-              </select>
-              <button
-                type="button"
-                disabled={!isPaired || renderingBlender}
-                onClick={() => void handleRenderBlender()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {renderingBlender ? 'Rendering...' : 'Render Optional Blender PNG Sequence'}
-              </button>
-            </div>
-            {blenderJob && previewPngUrl && (
-              <div className="overflow-hidden rounded-lg border border-slate-800 bg-black p-2">
-                <div className="mb-2 text-[11px] text-emerald-300">
-                  {blenderJob.engine} · {blenderJob.frame_count} frames @ {blenderJob.fps} fps
-                </div>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={previewPngUrl}
-                  alt={`Blender output ${blenderJob.job_id}`}
-                  className="mx-auto max-h-[300px] object-contain"
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

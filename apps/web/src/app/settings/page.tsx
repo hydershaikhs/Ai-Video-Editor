@@ -282,12 +282,14 @@ export default function SettingsPage() {
             </span>
           </div>
           <div className="rounded-lg border border-slate-800 bg-[#0c0f17] p-3 flex justify-between">
-            <span className="text-slate-400">FFmpeg / Blender / whisper.cpp</span>
+            <span className="text-slate-400">FFmpeg / View3 / Remotion / Whisper</span>
             <span className="text-slate-400">
               {workerHealth
                 ? `${workerHealth.capabilities.ffmpeg ? 'FFmpeg ' : ''}${
-                    workerHealth.capabilities.blender ? 'Blender ' : ''
-                  }${workerHealth.capabilities.whisper_cpp ? 'Whisper' : ''}`.trim() || 'Phase 3+'
+                    workerHealth.capabilities.webgl_view3 ? 'View3 ' : ''
+                  }${workerHealth.capabilities.remotion ? 'Remotion ' : ''}${
+                    workerHealth.capabilities.whisper_cpp ? 'Whisper' : ''
+                  }`.trim() || 'Ready'
                 : '—'}
             </span>
           </div>

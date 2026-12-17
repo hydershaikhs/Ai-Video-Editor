@@ -48,7 +48,7 @@ def test_tool_catalog_and_discovered_apps(agent_client):
     tool_names = {t["name"] for t in data["tools"]}
     assert {"list_workspace_files", "write_workspace_file", "delete_workspace_file", "browser_inspect_page"} <= tool_names
     app_ids = {a["id"] for a in data["apps"]}
-    assert {"premiere_pro", "blender", "chrome", "explorer"} <= app_ids
+    assert {"premiere_pro", "chrome", "ms_word", "ms_excel", "ms_powerpoint", "whatsapp", "explorer"} <= app_ids
 
 
 def test_workspace_sandbox_and_destructive_approval_flow(agent_client):

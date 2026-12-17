@@ -69,11 +69,12 @@ class VoiceEnhanceRequest(BaseModel):
     transcription_id: str | None = None
 
 
-class BlenderRenderRequest(BaseModel):
-    headline: str = Field(min_length=1, max_length=60)
-    duration_seconds: float = Field(default=1.5, ge=0.5, le=10.0)
+class View3RenderRequest(BaseModel):
+    headline: str = Field(min_length=1, max_length=120)
+    subtitle: str = Field(default="View3 Motion Engine", max_length=180)
+    duration_seconds: float = Field(default=2.0, ge=0.4, le=12.0)
     fps: int = Field(default=24, ge=12, le=60)
-    style: str = Field(default="3d_typography")
+    style: str = Field(default="kinetic_typography")
     accent_hex: str = Field(default="#38bdf8")
 
 
@@ -91,6 +92,9 @@ class RenderVideoRequest(BaseModel):
     music_library_id: str | None = None
     music_volume: float = Field(default=0.18, ge=0.05, le=0.6)
     color_grade: str = Field(default="cinematic")
+    caption_style: str = Field(default="kinetic_highlight")
+    caption_position: str = Field(default="bottom")
+    sfx_library_id: str | None = None
 
 
 def build_studio_router() -> APIRouter:
@@ -426,23 +430,24 @@ def build_studio_router() -> APIRouter:
             raise NotFoundError("Audio output missing on disk.")
         return FileResponse(path=path, media_type=mime, filename=fname)
 
-    # --- Phase 6: Motion Graphics (Blender 3D & Remotion Briefs) ---
-    @router.post("/motion/blender")
-    async def render_blender_motion(
-        body: BlenderRenderRequest,
+    # --- Phase 6: View3 Motion Graphics (Three.js/WebGL & Remotion Briefs, Zero Blender) ---
+    @router.post("/motion/view3")
+    async def render_view3_motion(
+        body: View3RenderRequest,
         request: Request,
         claims: SessionClaims = Depends(require_session),
     ) -> dict[str, Any]:
         svc = MotionGraphicsService(settings=request.app.state.settings)
-        res = svc.render_blender_3d_scene(
+        res = svc.render_view3_scene(
             headline=body.headline,
+            subtitle=body.subtitle,
             duration_seconds=body.duration_seconds,
             fps=body.fps,
             style=body.style,
             accent_hex=body.accent_hex,
         )
         request.app.state.db.record_audit(
-            action="studio.motion.blender_render",
+            action="studio.motion.view3_render",
             permission_tier="MEDIA_PROCESS",
             actor=claims.client_name,
             outcome="completed",
@@ -460,7 +465,7 @@ def build_studio_router() -> APIRouter:
         return {"brief": svc.build_remotion_brief(**body.model_dump())}
 
     @router.get("/motion/{job_id}/preview")
-    async def preview_blender_frame(
+    async def preview_view3_frame(
         job_id: str,
         request: Request,
         _claims: SessionClaims = Depends(require_session),
@@ -468,9 +473,20 @@ def build_studio_router() -> APIRouter:
         frames_dir = (request.app.state.settings.data_dir / "motion_graphics" / Path(job_id).name / "frames").resolve()
         frames = sorted(frames_dir.glob("frame_*.png"))
         if not frames:
-            raise NotFoundError("Rendered 3D frames not found.")
+            raise NotFoundError("Rendered View3 frames not found.")
         mid = frames[len(frames) // 2]
         return FileResponse(path=mid, media_type="image/png", filename=mid.name)
+
+    @router.get("/motion/{job_id}/video")
+    async def download_view3_video(
+        job_id: str,
+        request: Request,
+        _claims: SessionClaims = Depends(require_session),
+    ) -> FileResponse:
+        mp4 = (request.app.state.settings.data_dir / "motion_graphics" / Path(job_id).name / "view3_motion.mp4").resolve()
+        if not mp4.exists():
+            raise NotFoundError("Rendered View3 MP4 video not found.")
+        return FileResponse(path=mp4, media_type="video/mp4", filename=f"{job_id}.mp4")
 
     # --- Phase 6 & 7: Video Render + Post-Render QC ---
     @router.post("/render")
@@ -486,6 +502,12 @@ def build_studio_router() -> APIRouter:
             if mitem:
                 music_path = Path(mitem["storage_path"])
 
+        sfx_path = None
+        if body.sfx_library_id:
+            sitem = request.app.state.studio_store.get_library_item(body.sfx_library_id)
+            if sitem:
+                sfx_path = Path(sitem["storage_path"])
+
         editor = VideoEditingService(
             store=request.app.state.studio_store,
             settings=request.app.state.settings,
@@ -496,6 +518,9 @@ def build_studio_router() -> APIRouter:
             music_path=music_path,
             music_volume=body.music_volume,
             color_grade=body.color_grade,
+            caption_style=body.caption_style,
+            caption_position=body.caption_position,
+            sfx_path=sfx_path,
         )
         qc = QualityControlService(
             store=request.app.state.studio_store,

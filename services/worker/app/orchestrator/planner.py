@@ -54,7 +54,7 @@ def _build_planner_prompt() -> str:
         '{"summary": "short plan summary", "steps": [{"title": "step title", "tool_name": "exact_tool_name", "rationale": "why needed", "args": {...}}]}\n'
         "Rules:\n"
         "1. Never invent tool names or file paths outside the workspace.\n"
-        "2. For launch_app, args.app_id must be one of: premiere_pro, chrome, ms_word, ms_excel, ms_powerpoint, whatsapp, explorer, blender.\n"
+        "2. For launch_app, args.app_id must be one of: premiere_pro, chrome, ms_word, ms_excel, ms_powerpoint, whatsapp, explorer.\n"
         "3. For browser_inspect_page or browser_analyze_website, args.url must be https:// or http://.\n"
         "4. For MS Office docs (.docx, .xlsx, .pptx), generate files in workspace using office_create_* tools, then optionally open them with launch_app.\n"
         "5. For WhatsApp messaging, use whatsapp_open_draft (args: phone_number, message) which prepares the draft for user confirmation, or launch_app whatsapp.\n"

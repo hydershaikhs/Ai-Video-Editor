@@ -388,22 +388,25 @@ def test_ms_office_tools_and_whatsapp_approval(studio_client):
     assert wa_res.json()["requires_approval"] is True
 
 
-def test_blender_3d_scene_render(studio_client):
+def test_view3_motion_scene_render(studio_client):
     client, headers, _app, _data_dir = studio_client
     res = client.post(
-        "/v1/studio/motion/blender",
+        "/v1/studio/motion/view3",
         headers=headers,
         json={
-            "headline": "HYDER 3D",
+            "headline": "HYDER VIEW3 STUDIO",
+            "subtitle": "Zero-Blender 3D Engine",
             "duration_seconds": 0.5,
             "fps": 24,
-            "style": "3d_typography",
+            "style": "3d_infographic_stage",
             "accent_hex": "#38bdf8",
         },
     )
     assert res.status_code == 200, res.text
     mjob = res.json()["motion_job"]
-    assert mjob["engine"] == "blender_eevee_next"
+    assert mjob["engine"] == "view3_webgl_remotion"
     assert mjob["frame_count"] == 12
     prev = client.get(f"/v1/studio/motion/{mjob['job_id']}/preview", headers=headers)
     assert prev.status_code == 200 and prev.content.startswith(b"\x89PNG")
+    vid = client.get(f"/v1/studio/motion/{mjob['job_id']}/video", headers=headers)
+    assert vid.status_code == 200 and len(vid.content) > 1000

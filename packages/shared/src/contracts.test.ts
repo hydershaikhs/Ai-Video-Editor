@@ -27,7 +27,8 @@ describe('@hyder/shared contracts', () => {
       capabilities: {
         ffmpeg: false,
         ffprobe: false,
-        blender: false,
+        webgl_view3: true,
+        remotion: true,
         ollama: false,
         whisper_cpp: false,
         gemini_configured: false,

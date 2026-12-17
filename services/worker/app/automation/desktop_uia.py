@@ -69,14 +69,6 @@ APP_ALLOWLIST: dict[str, dict[str, Any]] = {
         "which": "explorer",
         "candidates": [r"C:\Windows\explorer.exe"],
     },
-    "blender": {
-        "label": "Blender 3D (Optional)",
-        "which": "blender",
-        "candidates": [
-            r"D:\Antigravity Folder\.tools\blender\blender.exe",
-            r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
-        ],
-    },
 }
 
 

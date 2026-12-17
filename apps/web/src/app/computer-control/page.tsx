@@ -18,6 +18,7 @@ import {
 import type { ApprovalRequest, DesktopWindow, DiscoveredApp } from '@hyder/shared';
 import { useStudio } from '@/components/StudioContext';
 import {
+  analyzeWebsiteCloud,
   executeAgentTool,
   fetchAgentAppsAndWindows,
   fetchAgentScreenshotBlobUrl,
@@ -71,6 +72,13 @@ export default function ComputerControlPage() {
   const [officeFilename, setOfficeFilename] = useState('office/project_brief.docx');
   const [officeTitle, setOfficeTitle] = useState('Hyder Studio Project Brief');
   const [officeBody, setOfficeBody] = useState('Opening hook, visual story pacing, and deliverables.');
+  const [cloudSiteUrl, setCloudSiteUrl] = useState('https://hyder-ai-agent.vercel.app');
+  const [cloudGoal, setCloudGoal] = useState('Analyse this website brand, colors, audience, and generate an Ad Concept Storyboard.');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudAdResult, setCloudAdResult] = useState<{
+    extracted: Record<string, unknown>;
+    ad_strategy: Record<string, unknown> | null;
+  } | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -220,6 +228,21 @@ export default function ComputerControlPage() {
     setNewFileBody('');
   };
 
+  const handleCloudWebsiteAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCloudBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await analyzeWebsiteCloud({ url: cloudSiteUrl, goal: cloudGoal });
+      setCloudAdResult(res);
+      setStatusMsg('Website analyzed and commercial ad strategy generated.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Cloud website analysis failed');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -241,6 +264,43 @@ export default function ComputerControlPage() {
           <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
           Refresh State
         </button>
+      </div>
+
+      {/* Cloud Website Analyzer & Ad Generator (Works directly on Website + Desktop) */}
+      <div className="rounded-xl border border-blue-500/30 bg-[#10131c] p-4 space-y-3">
+        <div className="text-xs font-semibold uppercase tracking-wider text-blue-300 flex items-center gap-2">
+          <Globe className="h-4 w-4" />
+          Website Research &rarr; AI Ad Concept &amp; Storyboard (Works Cloud-Only Too)
+        </div>
+        <form onSubmit={(e) => void handleCloudWebsiteAd(e)} className="grid gap-2.5 md:grid-cols-[1fr_1fr_auto]">
+          <input
+            type="url"
+            required
+            value={cloudSiteUrl}
+            onChange={(e) => setCloudSiteUrl(e.target.value)}
+            placeholder="https://example.com"
+            className="rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+          />
+          <input
+            type="text"
+            value={cloudGoal}
+            onChange={(e) => setCloudGoal(e.target.value)}
+            placeholder="Goal (e.g. brand ad concept, competitor review)"
+            className="rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+          />
+          <button
+            type="submit"
+            disabled={cloudBusy}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+          >
+            {cloudBusy ? 'Analyzing URL...' : 'Analyze Website & Draft Ad'}
+          </button>
+        </form>
+        {cloudAdResult && (
+          <pre className="max-h-72 overflow-y-auto rounded-lg border border-slate-800 bg-[#090b10] p-3 text-[11px] text-slate-300">
+            {JSON.stringify(cloudAdResult, null, 2)}
+          </pre>
+        )}
       </div>
 
       {!isPaired && (

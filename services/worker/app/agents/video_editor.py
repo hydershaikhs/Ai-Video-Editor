@@ -20,7 +20,20 @@ def _sec_to_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{rem:05.2f}"
 
 
-def build_ass_subtitles(scenes: list[dict[str, Any]], transcript_segments: list[dict[str, Any]] | None = None) -> str:
+def build_ass_subtitles(
+    scenes: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]] | None = None,
+    caption_style: str = "kinetic_highlight",
+    caption_position: str = "bottom",
+) -> str:
+    align_map = {"bottom": 2, "center_safe": 5, "top": 8}
+    alignment = align_map.get(caption_position, 2)
+    margin_v = 72 if caption_position == "bottom" else (68 if caption_position == "top" else 24)
+    font_size = 60 if caption_style in ("bold_hook", "roman_urdu_creator") else 54
+    primary = "&H00FFFFFF"
+    secondary = "&H0038BDF8" if caption_style == "kinetic_highlight" else "&H0000D4FF"
+    outline_col = "&H00090B10"
+
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -31,18 +44,29 @@ def build_ass_subtitles(scenes: list[dict[str, Any]], transcript_segments: list[
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Default,Arial,54,&H00FFFFFF,&H0038BDF8,&H00090B10,&H80000000,1,0,0,0,100,100,0,0,1,3,1,2,60,60,64,1\n\n"
+        f"Style: Default,Segoe UI,{font_size},{primary},{secondary},{outline_col},&H80000000,1,0,0,0,100,100,0,0,1,3,1,{alignment},72,72,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     events: list[str] = []
     if transcript_segments:
         for seg in transcript_segments:
-            txt = str(seg.get("text", "")).replace("\n", " ").strip()
-            if not txt:
+            words = seg.get("words") or []
+            if caption_style == "kinetic_highlight" and words:
+                karaoke_parts: list[str] = []
+                for w in words:
+                    w_txt = str(w.get("word", "")).strip()
+                    if not w_txt:
+                        continue
+                    dur_cs = max(8, int((float(w.get("end", 0)) - float(w.get("start", 0))) * 100))
+                    karaoke_parts.append(f"{{\\k{dur_cs}}}{w_txt}")
+                line_txt = " ".join(karaoke_parts).strip()
+            else:
+                line_txt = str(seg.get("text", "")).replace("\n", " ").strip()
+            if not line_txt:
                 continue
             events.append(
-                f"Dialogue: 0,{_sec_to_ass_time(float(seg['start']))},{_sec_to_ass_time(float(seg['end']))},Default,,0,0,0,,{txt}"
+                f"Dialogue: 0,{_sec_to_ass_time(float(seg['start']))},{_sec_to_ass_time(float(seg['end']))},Default,,0,0,0,,{line_txt}"
             )
     else:
         for sc in scenes:
@@ -137,6 +161,9 @@ class VideoEditingService:
         music_path: Path | None = None,
         music_volume: float = 0.18,
         color_grade: str = "cinematic",
+        caption_style: str = "kinetic_highlight",
+        caption_position: str = "bottom",
+        sfx_path: Path | None = None,
     ) -> dict[str, Any]:
         sb = self.store.get_storyboard(storyboard_id)
         if not sb:
@@ -171,7 +198,15 @@ class VideoEditingService:
                     transcript_segments = tr.get("segments", [])
 
             ass_path = work_dir / "subtitles.ass"
-            ass_path.write_text(build_ass_subtitles(scenes, transcript_segments), encoding="utf-8")
+            ass_path.write_text(
+                build_ass_subtitles(
+                    scenes,
+                    transcript_segments,
+                    caption_style=caption_style,
+                    caption_position=caption_position,
+                ),
+                encoding="utf-8",
+            )
 
             seg_paths: list[Path] = []
             for idx, sc in enumerate(scenes):
@@ -230,7 +265,22 @@ class VideoEditingService:
             final_mp4 = work_dir / "final_output.mp4"
             ass_escaped = ass_path.as_posix().replace(":", "\\:")
 
-            if music_path and music_path.exists():
+            if music_path and music_path.exists() and sfx_path and sfx_path.exists():
+                filter_complex = (
+                    f"[0:v]ass='{ass_escaped}'[vout];"
+                    f"[1:a]volume={max(0.05, min(0.5, music_volume))}[mus];"
+                    f"[mus][0:a]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=250[ducked];"
+                    f"[2:a]volume=0.35[sfx];"
+                    f"[0:a][ducked][sfx]amix=inputs=3:duration=first[aout]"
+                )
+                cmd = [
+                    ffmpeg, "-y", "-i", str(merged_mp4), "-stream_loop", "-1", "-i", str(music_path),
+                    "-stream_loop", "-1", "-i", str(sfx_path),
+                    "-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", "-shortest", str(final_mp4),
+                ]
+            elif music_path and music_path.exists():
                 # Sidechain music ducking + ASS subtitles
                 filter_complex = (
                     f"[0:v]ass='{ass_escaped}'[vout];"
@@ -240,6 +290,18 @@ class VideoEditingService:
                 )
                 cmd = [
                     ffmpeg, "-y", "-i", str(merged_mp4), "-stream_loop", "-1", "-i", str(music_path),
+                    "-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", "-shortest", str(final_mp4),
+                ]
+            elif sfx_path and sfx_path.exists():
+                filter_complex = (
+                    f"[0:v]ass='{ass_escaped}'[vout];"
+                    f"[1:a]volume=0.35[sfx];"
+                    f"[0:a][sfx]amix=inputs=2:duration=first[aout]"
+                )
+                cmd = [
+                    ffmpeg, "-y", "-i", str(merged_mp4), "-stream_loop", "-1", "-i", str(sfx_path),
                     "-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                     "-movflags", "+faststart", "-shortest", str(final_mp4),

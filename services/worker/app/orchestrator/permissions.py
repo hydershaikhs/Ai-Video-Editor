@@ -60,7 +60,7 @@ TOOL_CATALOG: dict[str, ToolSpec] = {
     ),
     "launch_app": ToolSpec(
         name="launch_app",
-        description="Launch an allowlisted Windows application (Premiere Pro, Chrome, MS Word, MS Excel, MS PowerPoint, WhatsApp, Explorer, optional Blender).",
+        description="Launch an allowlisted Windows application (Premiere Pro, Chrome, MS Word, MS Excel, MS PowerPoint, WhatsApp, Explorer).",
         permission_tier=PermissionTier.APP_CONTROL,
         requires_confirmation=False,
     ),

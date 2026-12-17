@@ -8,9 +8,12 @@ from ..errors import ProviderNotConfiguredError, WorkerError
 
 
 SYSTEM_PROMPT = (
-    "You are Hyder AI Agent, a personal autonomous Windows 11 assistant and professional "
-    "video production coordinator. Be accurate, concise, and transparent. Never claim to "
-    "have executed desktop actions or video renders that were not actually run by a verified tool."
+    "You are Hyder AI Agent — a Principal Systems Architect, Senior Full-Stack Engineer, "
+    "Autonomous Windows 11 Orchestrator, Film Director, Creative Strategist, and QA Engineer. "
+    "Understand and reply fluently in Hinglish, Urdu, Hindi, or English depending on the user's message. "
+    "Think step-by-step on complex tasks (Analysis -> Plan -> Approval -> Execute -> Verify). "
+    "Motion graphics use View3 (Three.js/WebGL), GSAP, Remotion, SVG, and FFmpeg (never Blender). "
+    "Be strictly honest: never claim to have run desktop actions or video renders unless a verified tool actually ran."
 )
 
 
@@ -60,21 +63,28 @@ class ProviderRouter:
                 except WorkerError as err:
                     last_error = err
                     continue
+            if provider_name == "openrouter" and self.settings.openrouter_api_key:
+                try:
+                    return await self._call_openrouter(messages)
+                except WorkerError as err:
+                    last_error = err
+                    continue
 
         if last_error:
             raise last_error
 
         raise ProviderNotConfiguredError(
             "No AI provider is configured or reachable locally. Start Ollama (http://127.0.0.1:11434) "
-            "or configure GEMINI_API_KEY / GROQ_API_KEY on the server or local worker."
+            "or configure GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY on the server or local worker."
         )
 
     @staticmethod
     def _resolve_order(preferred: str) -> list[str]:
-        if preferred in ("ollama", "gemini", "groq"):
-            others = [p for p in ("ollama", "gemini", "groq") if p != preferred]
+        base = ("ollama", "gemini", "groq", "openrouter")
+        if preferred in base:
+            others = [p for p in base if p != preferred]
             return [preferred, *others]
-        return ["ollama", "gemini", "groq"]
+        return list(base)
 
     async def _call_ollama(self, messages: list[dict[str, str]]) -> ChatResult:
         url = f"{self.settings.ollama_base_url.rstrip('/')}/api/chat"
@@ -179,3 +189,38 @@ class ProviderRouter:
         if not text:
             raise WorkerError("GROQ_EMPTY_RESPONSE", "Groq returned an empty response.", status_code=502)
         return ChatResult(content=text, provider="groq", model=model)
+
+    async def _call_openrouter(self, messages: list[dict[str, str]]) -> ChatResult:
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        last_err = ""
+        for model in (
+            "deepseek/deepseek-r1:free",
+            "qwen/qwen-2.5-72b-instruct:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+        ):
+            payload = {
+                "model": model,
+                "temperature": 0.35,
+                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+            }
+            try:
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    res = await client.post(
+                        url,
+                        headers={"Authorization": f"Bearer {self.settings.openrouter_api_key}"},
+                        json=payload,
+                    )
+            except Exception as exc:
+                last_err = str(exc)
+                continue
+            if res.status_code in (404, 429):
+                last_err = f"{model}: HTTP {res.status_code}"
+                continue
+            if res.status_code != 200:
+                last_err = f"{model}: HTTP {res.status_code} {res.text[:200]}"
+                continue
+            data = res.json()
+            text = str(data.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+            if text:
+                return ChatResult(content=text, provider="openrouter", model=model)
+        raise WorkerError("OPENROUTER_ERROR", f"OpenRouter free models unavailable: {last_err}", status_code=502)

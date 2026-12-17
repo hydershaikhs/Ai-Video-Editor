@@ -28,6 +28,7 @@ import {
   fetchStoryboards,
   fetchTranscriptions,
   generateStoryboard,
+  generateStoryboardCloud,
   patchStoryboardScene,
   regenerateStoryboardScene,
   runFootageAnalysis,
@@ -56,6 +57,14 @@ export default function StoryboardPage() {
   const [automaticMode, setAutomaticMode] = useState(false);
 
   const [busyStep, setBusyStep] = useState<string | null>(null);
+  const [cloudScript, setCloudScript] = useState('');
+  const [cloudStoryboard, setCloudStoryboard] = useState<{
+    title: string;
+    storytelling_arc: string;
+    scenes: Array<Record<string, unknown>>;
+    provider: string;
+    model: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeStoryboard, setActiveStoryboard] = useState<Storyboard | null>(null);
@@ -253,6 +262,26 @@ export default function StoryboardPage() {
     }
   };
 
+  const handleCloudStoryboard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyStep('cloud-sb');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await generateStoryboardCloud({
+        title: sbTitle.trim() || 'Cloud Storyboard Draft',
+        creative_brief: creativeBrief,
+        script: cloudScript,
+      });
+      setCloudStoryboard(res);
+      setNotice(`Generated ${res.scenes.length}-scene storyboard in Cloud Mode (${res.model}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cloud storyboard generation failed');
+    } finally {
+      setBusyStep(null);
+    }
+  };
+
   const brollOptions = libraryItems.filter((i) => i.category === 'broll' || i.category === 'ai_clip');
 
   return (
@@ -268,8 +297,63 @@ export default function StoryboardPage() {
       </div>
 
       {!isPaired ? (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-          Pair your local worker in Settings to run Whisper transcription, OpenCV scene detection, and AI storyboarding.
+        <div className="space-y-4">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+            Local worker is unpaired — using <strong>Cloud AI Storyboard Mode</strong> right on the website. Pair your local Windows agent in Settings for Whisper transcription, OpenCV shots, Premiere XML export, and FFmpeg MP4 rendering.
+          </div>
+          {error && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
+              {notice}
+            </div>
+          )}
+          <form onSubmit={(e) => void handleCloudStoryboard(e)} className="rounded-xl border border-slate-800 bg-[#10131c] p-4 space-y-3">
+            <input
+              type="text"
+              value={sbTitle}
+              onChange={(e) => setSbTitle(e.target.value)}
+              placeholder="Storyboard title"
+              className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={2}
+              value={creativeBrief}
+              onChange={(e) => setCreativeBrief(e.target.value)}
+              placeholder="Creative brief / video goal..."
+              className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              value={cloudScript}
+              onChange={(e) => setCloudScript(e.target.value)}
+              placeholder="Optional spoken script (Hinglish / Urdu / Hindi / English)..."
+              className="w-full rounded-lg border border-slate-700 bg-[#0c0f17] px-3 py-2 text-xs text-white"
+            />
+            <button
+              type="submit"
+              disabled={busyStep !== null}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              {busyStep === 'cloud-sb' ? 'Generating Storyboard...' : 'Generate Cloud Storyboard'}
+            </button>
+          </form>
+          {cloudStoryboard && (
+            <div className="rounded-xl border border-slate-800 bg-[#10131c] p-4 space-y-3 text-xs">
+              <div className="font-semibold text-white">
+                {cloudStoryboard.title} · {cloudStoryboard.scenes.length} Scenes
+              </div>
+              {cloudStoryboard.storytelling_arc && (
+                <p className="text-slate-300">{cloudStoryboard.storytelling_arc}</p>
+              )}
+              <pre className="max-h-96 overflow-y-auto rounded-lg border border-slate-800 bg-[#090b10] p-3 text-[11px] text-slate-300">
+                {JSON.stringify(cloudStoryboard.scenes, null, 2)}
+              </pre>
+            </div>
+          )}
         </div>
       ) : (
         <>

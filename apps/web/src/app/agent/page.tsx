@@ -24,6 +24,7 @@ import {
   fetchFiles,
   recordWorkerChatTurn,
   resolveApprovalRequest,
+  runTranscription,
   sendWebServerChat,
   sendWorkerChat,
   startAgentRun,
@@ -41,6 +42,7 @@ export default function AgentPage() {
   const [attachedIds, setAttachedIds] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [preferredProvider, setPreferredProvider] = useState<'auto' | 'ollama' | 'gemini' | 'groq'>('auto');
+  const [deepReasoning, setDeepReasoning] = useState(false);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -111,7 +113,44 @@ export default function AgentPage() {
 
   const startRecording = async () => {
     if (!isPaired || !sessionToken) {
-      setErrorBanner('Pair the local worker in Settings so voice recordings are saved safely on D: drive.');
+      // Unpaired cloud fallback: use Chromium Web Speech API dictation if supported
+      const win = window as unknown as {
+        SpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+        };
+        webkitSpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+        };
+      };
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        setErrorBanner('Pair the local worker in Settings for local Whisper voice commands, or use Chrome for Web Speech dictation.');
+        return;
+      }
+      setErrorBanner(null);
+      const rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      setRecording(true);
+      rec.onresult = (ev) => {
+        const spoken = ev.results?.[0]?.[0]?.transcript || '';
+        if (spoken.trim()) {
+          setInput((prev) => (prev ? `${prev} ${spoken.trim()}` : spoken.trim()));
+        }
+      };
+      rec.onerror = () => setRecording(false);
+      rec.onend = () => setRecording(false);
+      rec.start();
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -143,6 +182,18 @@ export default function AgentPage() {
           });
           setFiles((prev) => [res.file, ...prev]);
           setAttachedIds((prev) => [...prev, res.file.id]);
+          try {
+            const tr = await runTranscription(workerUrl, sessionToken, {
+              project_id: activeProjectId,
+              file_id: res.file.id,
+              language: 'auto',
+            });
+            if (tr.full_text?.trim()) {
+              setInput((prev) => (prev ? `${prev} ${tr.full_text.trim()}` : tr.full_text.trim()));
+            }
+          } catch {
+            // Audio attachment already saved even if whisper transcription returns empty
+          }
         } catch (err) {
           setErrorBanner(err instanceof Error ? err.message : 'Failed to upload voice recording');
         } finally {
@@ -214,6 +265,7 @@ export default function AgentPage() {
             project_id: activeProjectId,
             message: text,
             preferred_provider: preferredProvider,
+            deep_reasoning: deepReasoning,
             attachment_ids: attachedIds,
           });
           setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
@@ -235,6 +287,7 @@ export default function AgentPage() {
             const webRes = await sendWebServerChat({
               messages: historyForWeb,
               preferred_provider: preferredProvider === 'ollama' ? 'auto' : preferredProvider,
+              deep_reasoning: deepReasoning,
             });
             const recorded = await recordWorkerChatTurn(workerUrl, sessionToken, {
               project_id: activeProjectId,
@@ -265,6 +318,7 @@ export default function AgentPage() {
         const webRes = await sendWebServerChat({
           messages: historyForWeb,
           preferred_provider: preferredProvider === 'ollama' ? 'auto' : preferredProvider,
+          deep_reasoning: deepReasoning,
         });
         const now = new Date().toISOString();
         setMessages((prev) => [
@@ -333,6 +387,18 @@ export default function AgentPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setDeepReasoning((prev) => !prev)}
+              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                deepReasoning
+                  ? 'border-violet-500/60 bg-violet-600/20 text-violet-200'
+                  : 'border-slate-700 bg-[#161b28] text-slate-400 hover:text-slate-200'
+              }`}
+              title="Use deep thinking model (Gemini 3.5 Flash) vs ultra-fast Flash-Lite"
+            >
+              {deepReasoning ? 'Opus Deep Mode: ON' : 'Fast Mode'}
+            </button>
             <label htmlFor="provider-select" className="text-slate-400">
               Provider:
             </label>
@@ -418,7 +484,7 @@ export default function AgentPage() {
                 <Bot className="h-8 w-8 text-slate-600 mb-2" />
                 <p className="text-slate-300 font-medium">Autonomous Task Planner & Executor</p>
                 <p className="mt-1 max-w-md">
-                  Describe a Windows task (e.g. create workspace brief, launch Blender/Premiere, inspect a page in Chrome). Requires a free Gemini/Groq API key in Settings.
+                  Describe a Windows task (e.g. create Office doc, launch Premiere/Chrome, analyze a website, prepare WhatsApp draft). Requires a free Gemini/Groq API key in Settings.
                 </p>
               </div>
             ) : (
