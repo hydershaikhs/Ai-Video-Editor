@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 function isPublicHttpUrl(raw: string): URL | null {
   try {
     const u = new URL(raw.trim());
@@ -105,34 +107,45 @@ Return valid JSON only:
   ]
 }`;
 
-    const aiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.35, responseMimeType: 'application/json' },
-        }),
-      },
-    );
-
-    if (!aiRes.ok) {
-      return NextResponse.json({ extracted, ad_strategy: null, ai_error: `HTTP ${aiRes.status}` });
-    }
-
-    const aiData = (await aiRes.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = aiData.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '{}';
     let parsedStrategy: unknown = null;
-    try {
-      parsedStrategy = JSON.parse(rawText);
-    } catch {
-      parsedStrategy = { raw: rawText };
+    let lastAiErr = '';
+    for (const model of ['gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+      const aiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
+          }),
+          signal: AbortSignal.timeout(22_000),
+        },
+      );
+      if (!aiRes.ok) {
+        lastAiErr = `${model} HTTP ${aiRes.status}`;
+        continue;
+      }
+      const aiData = (await aiRes.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const rawText =
+        aiData.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+      if (!rawText) continue;
+      try {
+        parsedStrategy = JSON.parse(rawText);
+        break;
+      } catch {
+        parsedStrategy = { raw: rawText };
+        break;
+      }
     }
 
-    return NextResponse.json({ extracted, ad_strategy: parsedStrategy });
+    return NextResponse.json({
+      extracted,
+      ad_strategy: parsedStrategy,
+      ...(parsedStrategy ? {} : { ai_error: lastAiErr || 'Model returned empty response' }),
+    });
   } catch (err) {
     return NextResponse.json(
       { error_code: 'CLOUD_SITE_ANALYSIS_FAILED', message: err instanceof Error ? err.message : 'Failed to analyze URL' },

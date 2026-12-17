@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
@@ -57,36 +59,42 @@ Return strict JSON:
   ]
 }`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.35, responseMimeType: 'application/json' },
-        }),
-      },
-    );
-    if (!res.ok) {
-      const txt = await res.text();
-      return NextResponse.json(
-        { error_code: 'GEMINI_ERROR', message: `Gemini HTTP ${res.status}: ${txt.slice(0, 220)}` },
-        { status: 502 },
+    let lastErr = '';
+    for (const model of ['gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
+          }),
+          signal: AbortSignal.timeout(22_000),
+        },
       );
+      if (!res.ok) {
+        const txt = await res.text();
+        lastErr = `${model} HTTP ${res.status}: ${txt.slice(0, 180)}`;
+        continue;
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '{}';
+      const parsed = JSON.parse(raw) as { storytelling_arc?: string; scenes?: unknown[] };
+      return NextResponse.json({
+        title: body?.title || 'Cloud Storyboard Draft',
+        storytelling_arc: parsed.storytelling_arc || '',
+        scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+        provider: 'gemini',
+        model,
+      });
     }
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '{}';
-    const parsed = JSON.parse(raw) as { storytelling_arc?: string; scenes?: unknown[] };
-    return NextResponse.json({
-      title: body?.title || 'Cloud Storyboard Draft',
-      storytelling_arc: parsed.storytelling_arc || '',
-      scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
-      provider: 'gemini',
-      model: 'gemini-3.5-flash',
-    });
+    return NextResponse.json(
+      { error_code: 'GEMINI_ERROR', message: lastErr || 'Gemini cloud storyboard failed' },
+      { status: 502 },
+    );
   } catch (err) {
     return NextResponse.json(
       { error_code: 'CLOUD_STORYBOARD_FAILED', message: err instanceof Error ? err.message : 'Failed' },

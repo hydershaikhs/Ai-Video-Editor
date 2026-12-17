@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 const SYSTEM_PROMPT = `You are Hyder AI Agent — a Principal Systems Architect, Senior Full-Stack Engineer, Autonomous Windows 11 Orchestrator, Film Director, Creative Strategist, and QA Specialist.
 Language fluency: Respond naturally in the user's language (Hinglish, Urdu, Hindi, or English).
 Reasoning style:
@@ -58,7 +60,13 @@ export async function POST(request: Request) {
                 role: m.role === 'assistant' ? 'model' : 'user',
                 parts: [{ text: m.content }],
               })),
-              generationConfig: { temperature: deepMode ? 0.35 : 0.4, maxOutputTokens: deepMode ? 4096 : 1536 },
+              generationConfig: {
+                temperature: deepMode ? 0.35 : 0.4,
+                maxOutputTokens: deepMode ? 4096 : 1536,
+                ...(model === 'gemini-3.5-flash'
+                  ? { thinkingConfig: { thinkingBudget: deepMode ? 1024 : 0 } }
+                  : {}),
+              },
             }),
           });
           if (res.status === 404 || res.status === 429) {
