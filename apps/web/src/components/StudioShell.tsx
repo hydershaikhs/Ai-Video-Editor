@@ -33,11 +33,11 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/agent', label: 'AI Agent', icon: Bot },
-  { href: '/video-studio', label: 'Video Studio', icon: Clapperboard, phaseBadge: 'P6' },
-  { href: '/storyboard', label: 'Storyboard', icon: Sparkles, phaseBadge: 'P4' },
-  { href: '/voice-studio', label: 'Voice Studio', icon: Mic, phaseBadge: 'P5' },
-  { href: '/motion-graphics', label: '3D Motion Graphics', icon: Box, phaseBadge: 'P6' },
-  { href: '/media-library', label: 'Media Library', icon: Library, phaseBadge: 'P3' },
+  { href: '/video-studio', label: 'Video Studio', icon: Clapperboard },
+  { href: '/storyboard', label: 'Storyboard', icon: Sparkles },
+  { href: '/voice-studio', label: 'Voice Studio', icon: Mic },
+  { href: '/motion-graphics', label: '3D Motion Graphics', icon: Box },
+  { href: '/media-library', label: 'Media Library', icon: Library },
   { href: '/computer-control', label: 'Computer Control', icon: MonitorCog },
   { href: '/projects', label: 'Projects', icon: FolderKanban },
   { href: '/history', label: 'Task History', icon: History },
@@ -140,7 +140,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      <div className="space-y-2 border-t border-slate-800/80 p-3 text-xs">
+      <div className="space-y-2 border-t border-slate-800/80 p-3 pb-10 text-xs">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-slate-400">
             <Activity className="h-3.5 w-3.5" />
@@ -205,7 +205,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
             <span className="text-xs font-medium text-slate-400">
-              Phase 2 · Autonomous Computer Agent & Studio Control Plane
+              Hyder AI Studio · Autonomous Agent & Production Video Engine
             </span>
           </div>
           <div className="flex items-center gap-2">

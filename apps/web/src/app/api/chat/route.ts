@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     for (const provider of order) {
       if (provider === 'gemini' && geminiKey) {
         let lastErr = '';
-        for (const model of ['gemini-3.5-flash', 'gemini-3.5-flash-lite']) {
+        for (const model of ['gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
           const res = await fetch(url, {
             method: 'POST',

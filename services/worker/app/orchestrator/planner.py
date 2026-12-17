@@ -5,7 +5,12 @@ import re
 import uuid
 from typing import Any
 
-from ..automation.browser_pw import browser_inspect_page, download_authorized_asset
+from ..automation.browser_pw import (
+    browser_analyze_website,
+    browser_inspect_page,
+    download_authorized_asset,
+    open_whatsapp_web_draft,
+)
 from ..automation.desktop_uia import (
     focus_window_by_title,
     launch_allowlisted_app,
@@ -21,6 +26,13 @@ from ..automation.filesystem import (
     resolve_workspace_root,
     run_restricted_script,
     write_workspace_file,
+)
+from ..automation.office import (
+    office_create_excel_workbook,
+    office_create_powerpoint,
+    office_create_word_doc,
+    office_read_excel_workbook,
+    office_read_word_doc,
 )
 from ..config import Settings
 from ..db.sqlite import Database
@@ -42,9 +54,11 @@ def _build_planner_prompt() -> str:
         '{"summary": "short plan summary", "steps": [{"title": "step title", "tool_name": "exact_tool_name", "rationale": "why needed", "args": {...}}]}\n'
         "Rules:\n"
         "1. Never invent tool names or file paths outside the workspace.\n"
-        "2. For launch_app, args.app_id must be one of: premiere_pro, blender, chrome, explorer.\n"
-        "3. For browser_inspect_page, args.url must be https:// or http://.\n"
-        "4. Keep plans concise (1 to 6 steps)."
+        "2. For launch_app, args.app_id must be one of: premiere_pro, chrome, ms_word, ms_excel, ms_powerpoint, whatsapp, explorer, blender.\n"
+        "3. For browser_inspect_page or browser_analyze_website, args.url must be https:// or http://.\n"
+        "4. For MS Office docs (.docx, .xlsx, .pptx), generate files in workspace using office_create_* tools, then optionally open them with launch_app.\n"
+        "5. For WhatsApp messaging, use whatsapp_open_draft (args: phone_number, message) which prepares the draft for user confirmation, or launch_app whatsapp.\n"
+        "6. Keep plans concise (1 to 6 steps)."
     )
 
 
@@ -174,6 +188,45 @@ class AgentOrchestrator:
                 self.settings,
                 headless=bool(args.get("headless", True)),
             )
+        if tool_name == "browser_analyze_website":
+            return await browser_analyze_website(
+                str(args.get("url", "")),
+                self.settings,
+                headless=bool(args.get("headless", True)),
+            )
+        if tool_name == "whatsapp_open_draft":
+            return open_whatsapp_web_draft(
+                message=str(args.get("message", "")),
+                phone_number=str(args.get("phone_number", "")),
+            )
+        if tool_name == "office_create_word":
+            return office_create_word_doc(
+                workspace_root,
+                str(args.get("path", "notes.docx")),
+                str(args.get("title", "Hyder AI Document")),
+                paragraphs=list(args.get("paragraphs") or []),
+                bullets=list(args.get("bullets") or []),
+            )
+        if tool_name == "office_read_word":
+            return office_read_word_doc(workspace_root, str(args.get("path", "")))
+        if tool_name == "office_create_excel":
+            return office_create_excel_workbook(
+                workspace_root,
+                str(args.get("path", "sheet.xlsx")),
+                sheet_name=str(args.get("sheet_name", "Sheet1")),
+                headers=list(args.get("headers") or []),
+                rows=list(args.get("rows") or []),
+            )
+        if tool_name == "office_read_excel":
+            return office_read_excel_workbook(workspace_root, str(args.get("path", "")))
+        if tool_name == "office_create_powerpoint":
+            return office_create_powerpoint(
+                workspace_root,
+                str(args.get("path", "deck.pptx")),
+                str(args.get("title", "Hyder AI Deck")),
+                subtitle=str(args.get("subtitle", "")),
+                slides=list(args.get("slides") or []),
+            )
         if tool_name == "download_authorized_asset":
             return await download_authorized_asset(
                 str(args.get("url", "")),
@@ -206,6 +259,7 @@ class AgentOrchestrator:
                     }
                 ],
                 preferred_provider=preferred_provider,
+                fast_mode=False,
             )
             provider_used = llm_res.provider
             model_used = llm_res.model

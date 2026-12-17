@@ -237,3 +237,191 @@ export const DesktopWindowSchema = z.object({
 });
 export type DesktopWindow = z.infer<typeof DesktopWindowSchema>;
 
+// --- Phase 3–7: Transcription, Footage Analysis, Media Library, Storyboard, Audio, Video & QC ---
+
+export const WordTimestampSchema = z.object({
+  word: z.string(),
+  start: z.number(),
+  end: z.number(),
+  probability: z.number().optional(),
+});
+export type WordTimestamp = z.infer<typeof WordTimestampSchema>;
+
+export const TranscriptSegmentSchema = z.object({
+  start: z.number(),
+  end: z.number(),
+  text: z.string(),
+  speaker: z.string().nullable().optional(),
+  words: z.array(WordTimestampSchema).default([]),
+});
+export type TranscriptSegment = z.infer<typeof TranscriptSegmentSchema>;
+
+export const TranscriptionJobSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  source_file_id: z.string().nullable(),
+  source_path: z.string(),
+  language: z.string(),
+  status: z.enum(['queued', 'running', 'completed', 'failed', 'cancelled']),
+  total_duration_seconds: z.number(),
+  chunk_seconds: z.number(),
+  total_chunks: z.number(),
+  completed_chunks: z.number(),
+  segments: z.array(TranscriptSegmentSchema).default([]),
+  full_text: z.string().default(''),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type TranscriptionJob = z.infer<typeof TranscriptionJobSchema>;
+
+export const FootageSceneSchema = z.object({
+  scene_index: z.number(),
+  start_time: z.number(),
+  end_time: z.number(),
+  shot_type: z.string(),
+  brightness: z.number(),
+  motion_score: z.number(),
+  keyframe_filename: z.string().nullable(),
+});
+
+export const FootageAnalysisSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  source_file_id: z.string().nullable(),
+  source_path: z.string(),
+  duration_seconds: z.number(),
+  fps: z.number(),
+  width: z.number(),
+  height: z.number(),
+  scenes: z.array(FootageSceneSchema).default([]),
+  silences: z.array(z.object({ start: z.number(), end: z.number() })).default([]),
+  important_moments: z.array(z.object({ timestamp: z.number(), reason: z.string(), score: z.number() })).default([]),
+  created_at: z.string(),
+});
+export type FootageAnalysis = z.infer<typeof FootageAnalysisSchema>;
+
+export const MediaLibraryCategorySchema = z.enum([
+  'broll',
+  'sfx',
+  'music',
+  'editing_reference',
+  'motion_reference',
+  'font',
+  'logo',
+  'brand_asset',
+  'ai_clip',
+  'previous_project',
+]);
+export type MediaLibraryCategory = z.infer<typeof MediaLibraryCategorySchema>;
+
+export const MediaLibraryItemSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  filename: z.string(),
+  category: MediaLibraryCategorySchema,
+  format: z.string(),
+  duration_seconds: z.number().nullable(),
+  tags: z.array(z.string()).default([]),
+  visual_description: z.string().default(''),
+  audio_description: z.string().default(''),
+  scene_suitability: z.string().default(''),
+  storage_path: z.string(),
+  created_at: z.string(),
+});
+export type MediaLibraryItem = z.infer<typeof MediaLibraryItemSchema>;
+
+export const StoryboardSceneSchema = z.object({
+  scene_number: z.number(),
+  start_time: z.number(),
+  end_time: z.number(),
+  dialogue: z.string(),
+  visual_description: z.string(),
+  audience_emotion: z.string(),
+  editing_purpose: z.string(),
+  camera_movement: z.string(),
+  main_visual: z.string(),
+  broll_recommendation: z.string(),
+  broll_asset_id: z.string().nullable().default(null),
+  ai_video_requirement: z.string(),
+  ai_video_asset_id: z.string().nullable().default(null),
+  on_screen_text: z.string(),
+  text_animation: z.string(),
+  motion_graphics_description: z.string(),
+  sound_effect: z.string(),
+  music_direction: z.string(),
+  transition: z.string(),
+  reason_for_visual: z.string(),
+  edit_technique: z.string().default('cut'),
+  zoom_factor: z.number().default(1.0),
+});
+export type StoryboardScene = z.infer<typeof StoryboardSceneSchema>;
+
+export const StoryboardSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  title: z.string(),
+  transcription_id: z.string().nullable(),
+  analysis_id: z.string().nullable(),
+  approved: z.boolean(),
+  automatic_mode: z.boolean(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  storytelling_arc: z.string().default(''),
+  scenes: z.array(StoryboardSceneSchema).default([]),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type Storyboard = z.infer<typeof StoryboardSchema>;
+
+export const AudioEnhancementJobSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  source_file_id: z.string().nullable(),
+  source_path: z.string(),
+  intensity: z.number(),
+  status: z.enum(['completed', 'failed']),
+  enhanced_wav_path: z.string().nullable(),
+  enhanced_aac_path: z.string().nullable(),
+  enhanced_mp3_path: z.string().nullable(),
+  silences: z.array(z.object({ start: z.number(), end: z.number() })).default([]),
+  filler_words: z.array(z.object({ word: z.string(), start: z.number(), end: z.number() })).default([]),
+  metrics: z.record(z.unknown()).default({}),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
+});
+export type AudioEnhancementJob = z.infer<typeof AudioEnhancementJobSchema>;
+
+export const QCReportSchema = z.object({
+  passed: z.boolean(),
+  duration_seconds: z.number().nullable(),
+  expected_duration_seconds: z.number().nullable(),
+  width: z.number().nullable(),
+  height: z.number().nullable(),
+  fps: z.number().nullable(),
+  has_video: z.boolean(),
+  has_audio: z.boolean(),
+  has_subtitles: z.boolean(),
+  black_frames: z.array(z.object({ start: z.number(), end: z.number(), duration: z.number() })).default([]),
+  issues: z.array(z.string()).default([]),
+  correction_plan: z.array(z.string()).default([]),
+  representative_frames: z.array(z.string()).default([]),
+});
+export type QCReport = z.infer<typeof QCReportSchema>;
+
+export const RenderJobSchema = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  storyboard_id: z.string(),
+  status: z.enum(['queued', 'rendering', 'completed', 'failed']),
+  progress: z.number(),
+  output_mp4_path: z.string().nullable(),
+  subtitle_ass_path: z.string().nullable(),
+  qc_report: QCReportSchema.nullable(),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type RenderJob = z.infer<typeof RenderJobSchema>;
+
+

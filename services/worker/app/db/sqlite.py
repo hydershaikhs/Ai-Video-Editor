@@ -107,6 +107,120 @@ CREATE TABLE IF NOT EXISTS approval_requests (
     created_at TEXT NOT NULL,
     resolved_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS transcription_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    source_file_id TEXT,
+    source_path TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'auto',
+    status TEXT NOT NULL,
+    total_duration_seconds REAL NOT NULL DEFAULT 0,
+    chunk_seconds INTEGER NOT NULL DEFAULT 300,
+    total_chunks INTEGER NOT NULL DEFAULT 0,
+    completed_chunks INTEGER NOT NULL DEFAULT 0,
+    segments_json TEXT NOT NULL DEFAULT '[]',
+    full_text TEXT NOT NULL DEFAULT '',
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transcription_chunks (
+    job_id TEXT NOT NULL REFERENCES transcription_jobs(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    start_offset REAL NOT NULL,
+    end_offset REAL NOT NULL,
+    status TEXT NOT NULL,
+    segments_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, chunk_index)
+);
+
+CREATE TABLE IF NOT EXISTS footage_analyses (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    source_file_id TEXT,
+    source_path TEXT NOT NULL,
+    duration_seconds REAL NOT NULL DEFAULT 0,
+    fps REAL NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    scenes_json TEXT NOT NULL DEFAULT '[]',
+    silences_json TEXT NOT NULL DEFAULT '[]',
+    important_moments_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_library_items (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    filename TEXT NOT NULL,
+    category TEXT NOT NULL,
+    format TEXT NOT NULL,
+    duration_seconds REAL,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    visual_description TEXT NOT NULL DEFAULT '',
+    audio_description TEXT NOT NULL DEFAULT '',
+    scene_suitability TEXT NOT NULL DEFAULT '',
+    storage_path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    pref_key TEXT NOT NULL,
+    pref_value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS storyboards (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    transcription_id TEXT,
+    analysis_id TEXT,
+    approved INTEGER NOT NULL DEFAULT 0,
+    automatic_mode INTEGER NOT NULL DEFAULT 0,
+    provider TEXT,
+    model TEXT,
+    storytelling_arc TEXT NOT NULL DEFAULT '',
+    scenes_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audio_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    source_file_id TEXT,
+    source_path TEXT NOT NULL,
+    intensity REAL NOT NULL DEFAULT 0.6,
+    status TEXT NOT NULL,
+    enhanced_wav_path TEXT,
+    enhanced_aac_path TEXT,
+    enhanced_mp3_path TEXT,
+    silences_json TEXT NOT NULL DEFAULT '[]',
+    filler_words_json TEXT NOT NULL DEFAULT '[]',
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS render_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    storyboard_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    output_mp4_path TEXT,
+    subtitle_ass_path TEXT,
+    qc_report_json TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 

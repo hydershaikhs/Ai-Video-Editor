@@ -21,14 +21,6 @@ APP_ALLOWLIST: dict[str, dict[str, Any]] = {
             r"C:\Program Files\Adobe\Adobe Premiere Pro CC 2019\Adobe Premiere Pro.exe",
         ],
     },
-    "blender": {
-        "label": "Blender 3D",
-        "which": "blender",
-        "candidates": [
-            r"D:\Antigravity Folder\.tools\blender\blender.exe",
-            r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
-        ],
-    },
     "chrome": {
         "label": "Google Chrome",
         "which": "chrome",
@@ -37,10 +29,53 @@ APP_ALLOWLIST: dict[str, dict[str, Any]] = {
             r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         ],
     },
+    "ms_word": {
+        "label": "Microsoft Word",
+        "which": "winword",
+        "candidates": [
+            r"D:\Software Install\ms\Office15\WINWORD.EXE",
+            r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+            r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE",
+            r"C:\Program Files\Microsoft Office\Office15\WINWORD.EXE",
+        ],
+    },
+    "ms_excel": {
+        "label": "Microsoft Excel",
+        "which": "excel",
+        "candidates": [
+            r"D:\Software Install\ms\Office15\EXCEL.EXE",
+            r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+            r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE",
+            r"C:\Program Files\Microsoft Office\Office15\EXCEL.EXE",
+        ],
+    },
+    "ms_powerpoint": {
+        "label": "Microsoft PowerPoint",
+        "which": "powerpnt",
+        "candidates": [
+            r"D:\Software Install\ms\Office15\POWERPNT.EXE",
+            r"C:\Program Files\Microsoft Office\root\Office16\POWERPNT.EXE",
+            r"C:\Program Files (x86)\Microsoft Office\root\Office16\POWERPNT.EXE",
+            r"C:\Program Files\Microsoft Office\Office15\POWERPNT.EXE",
+        ],
+    },
+    "whatsapp": {
+        "label": "WhatsApp Desktop",
+        "uwp_aumid": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+        "candidates": [],
+    },
     "explorer": {
         "label": "Windows Explorer",
         "which": "explorer",
         "candidates": [r"C:\Windows\explorer.exe"],
+    },
+    "blender": {
+        "label": "Blender 3D (Optional)",
+        "which": "blender",
+        "candidates": [
+            r"D:\Antigravity Folder\.tools\blender\blender.exe",
+            r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
+        ],
     },
 }
 
@@ -58,6 +93,12 @@ def resolve_app_executable(app_id: str) -> Path | None:
         p = Path(raw)
         if p.exists():
             return p
+    if entry.get("uwp_aumid"):
+        # Check Store UWP package folder existence via LocalAppData Packages
+        pkg_root = Path.home() / "AppData" / "Local" / "Packages"
+        family_prefix = str(entry["uwp_aumid"]).split("!", 1)[0]
+        if pkg_root.exists() and any(p.name.startswith(family_prefix.split("_")[0]) for p in pkg_root.iterdir() if p.is_dir()):
+            return Path(f"shell:AppsFolder\\{entry['uwp_aumid']}")
     return None
 
 
@@ -133,9 +174,13 @@ def launch_allowlisted_app(app_id: str, target_path: Path | None = None) -> dict
             status_code=404,
         )
 
-    args = [str(exe)]
-    if target_path is not None:
-        args.append(str(target_path))
+    uwp_aumid = APP_ALLOWLIST[app_id].get("uwp_aumid")
+    if uwp_aumid:
+        args = ["explorer.exe", f"shell:AppsFolder\\{uwp_aumid}"]
+    else:
+        args = [str(exe)]
+        if target_path is not None:
+            args.append(str(target_path))
 
     proc = subprocess.Popen(
         args,

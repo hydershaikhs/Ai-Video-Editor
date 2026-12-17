@@ -13,10 +13,14 @@ from fastapi import Depends, FastAPI, File, Form, Header, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from .agents.storyboard import StoryboardCoordinator
 from .api.agent_routes import build_agent_router
+from .api.studio_routes import build_studio_router
 from .config import Settings, get_settings
 from .db.sqlite import Database, utc_now_iso
+from .db.studio_store import StudioStore
 from .errors import NotFoundError, WorkerError, worker_error_handler
+from .library.media_library import MediaLibraryService
 from .orchestrator.planner import AgentOrchestrator
 from .providers.llm import ProviderRouter, is_ollama_running
 from .security import OriginValidationMiddleware, SecurityManager, SessionClaims, extract_bearer_token
@@ -134,13 +138,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = db
+    app.state.studio_store = StudioStore(db)
+    app.state.media_library = MediaLibraryService(app.state.studio_store)
     app.state.security = security
     app.state.router = router
     app.state.orchestrator = AgentOrchestrator(db=db, settings=settings, router=router)
+    app.state.storyboard_coordinator = StoryboardCoordinator(
+        store=app.state.studio_store,
+        router=router,
+        library=app.state.media_library,
+    )
 
     app.add_middleware(OriginValidationMiddleware, allowed_origins=settings.allowed_origins)
     app.add_exception_handler(WorkerError, worker_error_handler)
     app.include_router(build_agent_router())
+    app.include_router(build_studio_router())
 
     def require_session(token: str = Depends(extract_bearer_token)) -> SessionClaims:
         return security.verify_session_token(token)

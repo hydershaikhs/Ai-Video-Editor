@@ -38,6 +38,7 @@ class ProviderRouter:
         self,
         messages: list[dict[str, str]],
         preferred_provider: str = "auto",
+        fast_mode: bool = True,
     ) -> ChatResult:
         order = self._resolve_order(preferred_provider)
         last_error: WorkerError | None = None
@@ -49,7 +50,7 @@ class ProviderRouter:
                 continue
             if provider_name == "gemini" and self.settings.gemini_api_key:
                 try:
-                    return await self._call_gemini(messages)
+                    return await self._call_gemini(messages, fast_mode=fast_mode)
                 except WorkerError as err:
                     last_error = err
                     continue
@@ -100,7 +101,7 @@ class ProviderRouter:
             raise WorkerError("OLLAMA_EMPTY_RESPONSE", "Ollama returned an empty response.", status_code=502)
         return ChatResult(content=text, provider="ollama", model=self.settings.ollama_model)
 
-    async def _call_gemini(self, messages: list[dict[str, str]]) -> ChatResult:
+    async def _call_gemini(self, messages: list[dict[str, str]], fast_mode: bool = True) -> ChatResult:
         contents = [
             {
                 "role": "model" if m["role"] == "assistant" else "user",
@@ -113,11 +114,16 @@ class ProviderRouter:
             "contents": contents,
             "generationConfig": {"temperature": 0.4},
         }
+        models = (
+            ("gemini-3.5-flash-lite", "gemini-3.5-flash")
+            if fast_mode
+            else ("gemini-3.5-flash", "gemini-3.5-flash-lite")
+        )
         last_err = ""
-        for model in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
+        for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
-                async with httpx.AsyncClient(timeout=45.0) as client:
+                async with httpx.AsyncClient(timeout=90.0) as client:
                     res = await client.post(
                         url,
                         params={"key": self.settings.gemini_api_key},

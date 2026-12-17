@@ -14,6 +14,9 @@ dependencies = [
   "pywinauto>=0.6.8,<0.7.0",
   "pypdf>=5.1.0,<6.0.0",
   "psutil>=6.1.0,<7.0.0",
+  "numpy>=2.0.0,<2.3.0",
+  "opencv-python-headless>=4.10.0,<4.12.0",
+  "scipy>=1.14.0,<1.16.0",
 ]
 
 [project.optional-dependencies]

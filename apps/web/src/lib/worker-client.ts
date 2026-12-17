@@ -1,16 +1,23 @@
 import type {
   AgentRun,
   ApprovalRequest,
+  AudioEnhancementJob,
   AuditLogEntry,
   ChatMessage,
   DeepHealth,
   DesktopWindow,
   DiscoveredApp,
+  FootageAnalysis,
   MediaFile,
+  MediaLibraryItem,
   PairExchangeResponse,
   Project,
+  QCReport,
+  RenderJob,
+  Storyboard,
   TaskRecord,
   ToolDescriptor,
+  TranscriptionJob,
   TypedApiError,
   WorkerHealth,
 } from '@hyder/shared';
@@ -453,4 +460,393 @@ export async function saveWorkerProviderKey(
     method: 'POST',
     body: JSON.stringify({ provider, api_key: apiKey }),
   });
+}
+
+// --- Phases 3-7: Studio Video, Audio, Storyboard, Library & QC ---
+async function authedBlobUrl(workerUrl: string, token: string, path: string): Promise<string> {
+  const cleanUrl = workerUrl.replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw await parseErrorResponse(res);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function runTranscription(
+  workerUrl: string,
+  token: string,
+  payload: { project_id: string; file_id: string; language: string; chunk_seconds?: number },
+): Promise<TranscriptionJob> {
+  const data = await authedJson<{ transcription: TranscriptionJob }>(
+    workerUrl,
+    token,
+    '/v1/studio/transcribe',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.transcription;
+}
+
+export async function fetchTranscriptions(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<TranscriptionJob[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ transcriptions: TranscriptionJob[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/transcriptions${qs}`,
+  );
+  return data.transcriptions;
+}
+
+export async function runFootageAnalysis(
+  workerUrl: string,
+  token: string,
+  payload: { project_id: string; file_id: string; sample_interval_sec?: number },
+): Promise<FootageAnalysis> {
+  const data = await authedJson<{ analysis: FootageAnalysis }>(
+    workerUrl,
+    token,
+    '/v1/studio/analyze',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.analysis;
+}
+
+export async function fetchAnalyses(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<FootageAnalysis[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ analyses: FootageAnalysis[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/analyses${qs}`,
+  );
+  return data.analyses;
+}
+
+export async function uploadLibraryAsset(
+  workerUrl: string,
+  token: string,
+  file: File,
+  meta: {
+    projectId: string;
+    category: string;
+    tags: string;
+    visual_description: string;
+    audio_description: string;
+    scene_suitability: string;
+  },
+): Promise<MediaLibraryItem> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('project_id', meta.projectId);
+  form.append('category', meta.category);
+  form.append('tags', meta.tags);
+  form.append('visual_description', meta.visual_description);
+  form.append('audio_description', meta.audio_description);
+  form.append('scene_suitability', meta.scene_suitability);
+  const data = await authedJson<{ item: MediaLibraryItem }>(
+    workerUrl,
+    token,
+    '/v1/studio/library/upload',
+    { method: 'POST', body: form },
+  );
+  return data.item;
+}
+
+export async function searchLibrary(
+  workerUrl: string,
+  token: string,
+  query = '',
+  category?: string,
+): Promise<Array<MediaLibraryItem & { relevance_score?: number }>> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set('q', query.trim());
+  if (category) params.set('category', category);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const data = await authedJson<{ items: Array<MediaLibraryItem & { relevance_score?: number }> }>(
+    workerUrl,
+    token,
+    `/v1/studio/library${qs}`,
+  );
+  return data.items;
+}
+
+export async function generateStoryboard(
+  workerUrl: string,
+  token: string,
+  payload: {
+    project_id: string;
+    title: string;
+    transcription_id?: string | null;
+    analysis_id?: string | null;
+    creative_brief: string;
+    automatic_mode: boolean;
+  },
+): Promise<Storyboard> {
+  const data = await authedJson<{ storyboard: Storyboard }>(
+    workerUrl,
+    token,
+    '/v1/studio/storyboards/generate',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.storyboard;
+}
+
+export async function fetchStoryboards(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<Storyboard[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ storyboards: Storyboard[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/storyboards${qs}`,
+  );
+  return data.storyboards;
+}
+
+export async function patchStoryboardScene(
+  workerUrl: string,
+  token: string,
+  storyboardId: string,
+  sceneNumber: number,
+  patch: Record<string, unknown>,
+): Promise<Storyboard> {
+  const data = await authedJson<{ storyboard: Storyboard }>(
+    workerUrl,
+    token,
+    `/v1/studio/storyboards/${encodeURIComponent(storyboardId)}/scenes/${sceneNumber}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  );
+  return data.storyboard;
+}
+
+export async function regenerateStoryboardScene(
+  workerUrl: string,
+  token: string,
+  storyboardId: string,
+  sceneNumber: number,
+  instruction: string,
+): Promise<Storyboard> {
+  const data = await authedJson<{ storyboard: Storyboard }>(
+    workerUrl,
+    token,
+    `/v1/studio/storyboards/${encodeURIComponent(storyboardId)}/scenes/${sceneNumber}/regenerate`,
+    { method: 'POST', body: JSON.stringify({ instruction }) },
+  );
+  return data.storyboard;
+}
+
+export async function approveStoryboard(
+  workerUrl: string,
+  token: string,
+  storyboardId: string,
+  approved: boolean,
+  automaticMode?: boolean,
+): Promise<Storyboard> {
+  const data = await authedJson<{ storyboard: Storyboard }>(
+    workerUrl,
+    token,
+    `/v1/studio/storyboards/${encodeURIComponent(storyboardId)}/approve`,
+    { method: 'POST', body: JSON.stringify({ approved, automatic_mode: automaticMode }) },
+  );
+  return data.storyboard;
+}
+
+export async function enhanceVoice(
+  workerUrl: string,
+  token: string,
+  payload: { project_id: string; file_id: string; intensity: number; transcription_id?: string | null },
+): Promise<AudioEnhancementJob> {
+  const data = await authedJson<{ audio_job: AudioEnhancementJob }>(
+    workerUrl,
+    token,
+    '/v1/studio/voice/enhance',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.audio_job;
+}
+
+export async function fetchVoiceJobs(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<AudioEnhancementJob[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ audio_jobs: AudioEnhancementJob[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/voice/jobs${qs}`,
+  );
+  return data.audio_jobs;
+}
+
+export function fetchVoiceAudioBlobUrl(
+  workerUrl: string,
+  token: string,
+  jobId: string,
+  variant: 'original' | 'wav' | 'aac' | 'mp3',
+): Promise<string> {
+  return authedBlobUrl(workerUrl, token, `/v1/studio/voice/jobs/${encodeURIComponent(jobId)}/audio/${variant}`);
+}
+
+export async function renderBlender3D(
+  workerUrl: string,
+  token: string,
+  payload: { headline: string; duration_seconds: number; fps: number; style: string; accent_hex: string },
+): Promise<{ job_id: string; engine: string; frame_count: number; fps: number; script_path: string }> {
+  const data = await authedJson<{
+    motion_job: { job_id: string; engine: string; frame_count: number; fps: number; script_path: string };
+  }>(workerUrl, token, '/v1/studio/motion/blender', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.motion_job;
+}
+
+export function fetchMotionPreviewBlobUrl(
+  workerUrl: string,
+  token: string,
+  jobId: string,
+): Promise<string> {
+  return authedBlobUrl(workerUrl, token, `/v1/studio/motion/${encodeURIComponent(jobId)}/preview`);
+}
+
+export async function renderVideoFromStoryboard(
+  workerUrl: string,
+  token: string,
+  payload: {
+    storyboard_id: string;
+    source_file_id: string;
+    music_library_id?: string | null;
+    music_volume?: number;
+    color_grade?: 'cinematic' | 'crisp' | 'warm' | 'natural';
+  },
+): Promise<RenderJob> {
+  const data = await authedJson<{ render_job: RenderJob }>(
+    workerUrl,
+    token,
+    '/v1/studio/render',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.render_job;
+}
+
+export async function fetchRenderJobs(
+  workerUrl: string,
+  token: string,
+  projectId?: string,
+): Promise<RenderJob[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  const data = await authedJson<{ render_jobs: RenderJob[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/renders${qs}`,
+  );
+  return data.render_jobs;
+}
+
+export function fetchRenderedVideoBlobUrl(
+  workerUrl: string,
+  token: string,
+  jobId: string,
+): Promise<string> {
+  return authedBlobUrl(workerUrl, token, `/v1/studio/renders/${encodeURIComponent(jobId)}/download`);
+}
+
+export async function rerunRenderQc(
+  workerUrl: string,
+  token: string,
+  jobId: string,
+): Promise<{ render_job: RenderJob; qc_report: QCReport }> {
+  return authedJson(workerUrl, token, `/v1/studio/renders/${encodeURIComponent(jobId)}/qc`, {
+    method: 'POST',
+  });
+}
+
+export interface StudioPreference {
+  project_id: string;
+  pref_key: string;
+  pref_value: unknown;
+  updated_at?: string;
+}
+
+export async function fetchPreferences(
+  workerUrl: string,
+  token: string,
+  projectId: string,
+): Promise<StudioPreference[]> {
+  const data = await authedJson<{ preferences: StudioPreference[] }>(
+    workerUrl,
+    token,
+    `/v1/studio/preferences?project_id=${encodeURIComponent(projectId)}`,
+  );
+  return data.preferences;
+}
+
+export async function savePreference(
+  workerUrl: string,
+  token: string,
+  payload: { project_id: string; pref_key: string; pref_value: string },
+): Promise<StudioPreference> {
+  const data = await authedJson<{ preference: StudioPreference }>(
+    workerUrl,
+    token,
+    '/v1/studio/preferences',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.preference;
+}
+
+export async function generateRemotionBrief(
+  workerUrl: string,
+  token: string,
+  payload: {
+    title: string;
+    subtitle?: string;
+    style_mode?: string;
+    accent_color?: string;
+    duration_seconds: number;
+  },
+): Promise<Record<string, unknown>> {
+  const data = await authedJson<{ brief: Record<string, unknown> }>(
+    workerUrl,
+    token,
+    '/v1/studio/motion/remotion-brief',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return data.brief;
+}
+
+export function fetchPremiereXmlBlobUrl(
+  workerUrl: string,
+  token: string,
+  storyboardId: string,
+  sourceFileId: string,
+): Promise<string> {
+  return authedBlobUrl(
+    workerUrl,
+    token,
+    `/v1/studio/storyboards/${encodeURIComponent(storyboardId)}/premiere-xml?source_file_id=${encodeURIComponent(sourceFileId)}`,
+  );
+}
+
+export function fetchKeyframeBlobUrl(
+  workerUrl: string,
+  token: string,
+  analysisId: string,
+  filename: string,
+): Promise<string> {
+  return authedBlobUrl(
+    workerUrl,
+    token,
+    `/v1/studio/keyframes/${encodeURIComponent(analysisId)}/${encodeURIComponent(filename)}`,
+  );
 }
